@@ -72,8 +72,14 @@ $SUDO loginctl enable-linger "$USER" 2>/dev/null || true
 say "3/4  Downloading Waveglass"
 # the driver and the station live in two repositories, side by side
 fetch() {
-    if [ -d "$2/.git" ]; then git -C "$2" pull -q --ff-only
-    else git clone -q --depth 1 "$1" "$2"; fi
+    if [ -d "$2/.git" ]; then git -C "$2" pull -q --ff-only; return; fi
+    if [ -e "$2" ]; then
+        # a copy made by hand, without git: keep it, but out of the way
+        old="$2.old-$(date +%Y%m%d-%H%M%S)"
+        echo "$2 isn't a git checkout, so it's moved to $old and downloaded fresh."
+        mv "$2" "$old"
+    fi
+    git clone -q --depth 1 "$1" "$2"
 }
 fetch "$CORE_REPO" "$CORE"
 fetch "$STATION_REPO" "$SRC"
