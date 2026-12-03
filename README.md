@@ -84,6 +84,7 @@ If you ran the earlier **Wavedesk Station**, the installer replaces it and the h
 - **After a restart, before anyone logs in:** run `sudo loginctl enable-linger $USER` once (the one-line install does this).
 - **With the lid closed (laptops):** set the laptop not to sleep when the lid closes on mains power. On Linux Mint: System Settings → Power Management → "When the lid is closed" (on A/C power) → Do nothing.
 - **Unplugging the receiver** is fine: the station waits and carries on when it's plugged back in.
+- **Raspberry Pi 4, all USB ports dead:** the Pi 4's USB hub chip can drop off now and then, and the station then says *No receiver* although it's plugged in. [contrib/pi4-usb-watchdog](contrib/pi4-usb-watchdog/) resets the USB controller by itself when that happens.
 
 ## Recordings and transcripts
 
@@ -113,6 +114,17 @@ What goes out, once a week, as `waveglass.spectrum-summary/1`: busy seconds per 
 - Nothing is sent until a grid square is set, and the first summary waits for a day of listening.
 - With no internet, summaries wait in an outbox and go out by themselves later (see [Off the grid](#off-the-grid-solar-no-internet)).
 - Once the simulator has run, that station sends nothing.
+
+## Listening from a Mac
+
+The [Waveglass Mac app](https://erikthiart.com/waveglass/) can pair with stations and listen through their receivers: live audio, the spectrum and waterfall, tuning, and the station's log, recordings, transcripts and alerts in the app's sidebar. Several stations can be paired at once.
+
+1. On the station's dashboard: Settings → Remote access → *Pair a Mac*. It shows a 6-digit code for 5 minutes.
+2. In the Mac app: the station shows up under Stations by itself on the same network (Bonjour). Click it and type the code.
+
+While a Mac listens, the station stops scanning and the dashboard says who is listening; scanning carries on a few seconds after the last Mac stops, or at once with *Resume scanning*. Audio and spectrum need about 0.2 to 0.4 Mbit/s, so it works over a phone connection. On the local network a Mac can also record raw I/Q (narrow 240 kS/s, or the full 2.4 MS/s).
+
+Pairing gives the Mac a long random key; Settings → Remote access lists the paired Macs and removes them. Nothing on the local network is encrypted, so **don't forward the port to the internet.** To listen away from home, put the station and the Mac on [Tailscale](https://tailscale.com/) and use the station's Tailscale name as its address. The protocol, for anyone writing their own client, is in [docs/REMOTE.md](docs/REMOTE.md).
 
 ## Off the grid: solar, no internet
 
@@ -176,6 +188,8 @@ There is one receiver, so the station takes turns:
 2. **Recording**, when a starred channel is busy: the scanner stays there until the call ends.
 3. **FM names** every few minutes: tunes each station it found, demodulates it and decodes RDS for up to 14 seconds, newest-unnamed first.
 4. **Aircraft** for the chosen minutes in every ten: 1090 MHz, Mode S extended squitters, positions from CPR pairs. The MSi2500 samples at 6 MS/s; an RTL-SDR at 2.4 MS/s, with the signal's envelope resampled to 6 MS/s for the decoder (aircraft decode from the simulator this way; how many a real dongle catches is not yet measured).
+
+5. **A Mac listening** ([Listening from a Mac](#listening-from-a-mac)) comes before everything else, and the rest waits until it's done.
 
 The scanner, the activity log and the transmitter fingerprints are ports of the Waveglass Mac app's, so the two produce the same kind of history.
 

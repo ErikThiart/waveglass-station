@@ -1,0 +1,11 @@
+[Unit]
+Description=Waveglass USB watchdog (resets the Raspberry Pi 4 USB controller if its hub drops off)
+After=multi-user.target
+
+[Service]
+ExecStart=/usr/local/sbin/waveglass-usb-watchdog
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

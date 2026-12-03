@@ -1,0 +1,43 @@
+#!/bin/sh
+# Waveglass USB watchdog for the Raspberry Pi 4.
+# The Pi 4's USB ports hang off a VL805 hub (2109:3431) behind the PCIe xHCI
+# controller. If that hub drops off the bus, every USB port stays dead until the
+# controller is reset. This checks every 20 s and resets the controller when the
+# hub has been gone for 5 s, at most once every 2 minutes.
+PCI=0000:01:00.0
+DRV=/sys/bus/pci/drivers/xhci_hcd
+last=-1000
+
+hub_present() {
+  for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/idVendor" ] || continue
+    [ "$(cat "$d/idVendor")" = 2109 ] && [ "$(cat "$d/idProduct")" = 3431 ] && return 0
+  done
+  return 1
+}
+
+# only on a Pi 4 (the VL805 behind 0000:01:00.0); elsewhere, do nothing
+if [ ! -e "/sys/bus/pci/devices/$PCI" ] || ! hub_present; then
+  echo "no Raspberry Pi 4 USB hub found at start: nothing to watch"
+  exec sleep infinity
+fi
+echo "watching the USB hub"
+
+while :; do
+  if ! hub_present; then
+    sleep 5                                   # let a normal re-enumeration finish
+    if ! hub_present; then
+      now=$(cut -d. -f1 /proc/uptime)
+      if [ $((now - last)) -ge 120 ]; then
+        echo "USB hub missing: resetting the USB controller ($PCI)"
+        [ -e "$DRV/$PCI" ] && echo "$PCI" > "$DRV/unbind"
+        sleep 2
+        echo "$PCI" > "$DRV/bind" 2>/dev/null || echo "rebinding the USB controller failed"
+        last=$now
+        sleep 8
+        if hub_present; then echo "USB hub back"; else echo "USB hub still missing"; fi
+      fi
+    fi
+  fi
+  sleep 20
+done
