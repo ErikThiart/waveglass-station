@@ -639,8 +639,11 @@ static void on_modes(const uint8_t msg[14], float level, void *ctx)
 
 static int restart_at(double rate)
 {
-    if (rxb->start(rate) != 0) { logmsg("restart at %.2f MS/s failed", rate / 1e6); return 0; }
-    return 1;
+    if (rxb->start(rate) == 0) return 1;
+    logmsg("restart at %.2f MS/s failed", rate / 1e6);
+    /* back to the scanning rate, so a receiver that can't do this rate right now keeps scanning */
+    if (rate != scan_rate && rxb->start(scan_rate) == 0) logmsg("carrying on at %.2f MS/s", scan_rate / 1e6);
+    return 0;
 }
 
 static void aircraft_session(int minutes)

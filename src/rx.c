@@ -14,6 +14,8 @@
 
 #include "msi2500.h"
 
+void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* station.h */
+
 volatile int rx_running;
 
 static double mono(void)
@@ -114,10 +116,22 @@ static int  m_open(char *err, size_t len)
 static void m_close(void) { if (md) { msi_stop_rx(md); msi_close(md); md = NULL; } }
 static int  m_start(double rate)
 {
-    msi_stop_rx(md);
-    msi_set_sample_rate(md, (uint32_t)rate);
-    rx_discard();
-    return msi_start_rx(md, msi_cb, NULL) == MSI_OK ? 0 : -1;
+    /* A start can fail once in a while on a busy USB bus (seen on a Raspberry Pi 4
+     * switching to 6 MS/s for aircraft). Closing and reopening the receiver after
+     * that left it sending nothing, so stop, wait and try again first. */
+    for (int attempt = 1; ; attempt++) {
+        msi_stop_rx(md);
+        int r = msi_set_sample_rate(md, (uint32_t)rate);
+        rx_discard();
+        if (r == MSI_OK) r = msi_start_rx(md, msi_cb, NULL);
+        if (r == MSI_OK) {
+            if (attempt > 1) logmsg("receiver started at %.2f MS/s on try %d", rate / 1e6, attempt);
+            return 0;
+        }
+        logmsg("receiver start at %.2f MS/s failed (try %d): %s", rate / 1e6, attempt, msi_strerror(r));
+        if (attempt >= 3 || r == MSI_ERR_NO_DEVICE) return -1;
+        usleep(attempt * 500000);
+    }
 }
 static void m_stop(void) { if (md) msi_stop_rx(md); }
 static void m_tune(double hz) { msi_set_frequency(md, (uint64_t)hz); }
