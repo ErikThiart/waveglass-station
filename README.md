@@ -2,9 +2,9 @@
 
 Waveglass Station turns a Linux computer or Raspberry Pi with a USB radio receiver into a logger that never switches off. It scans the bands about once a second, writes down every transmission it hears, and shows the results on a web page you can open on that computer or on your phone.
 
-It's part of [Waveglass](https://erikthiart.com/waveglass/), and its page on the website is [erikthiart.com/waveglass/station](https://erikthiart.com/waveglass/station/). It runs on [Waveglass Core](../README.md), the driver in the rest of this repository, and feeds the [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) map. How the recording and transcription chain was tuned is in the [research log](../docs/research/log.md) and section 6.3 of the [paper](../docs/paper/).
+It's part of [Waveglass](https://erikthiart.com/waveglass/), and its page on the website is [erikthiart.com/waveglass/station](https://erikthiart.com/waveglass/station/). It runs on [Waveglass Core](https://github.com/ErikThiart/waveglass-core), the open-source driver for MSi2500 receivers, and feeds the [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) map. How the recording and transcription chain was tuned is in Core's [research log](https://github.com/ErikThiart/waveglass-core/blob/main/docs/research/log.md) and section 6.3 of the [paper](https://github.com/ErikThiart/waveglass-core/tree/main/docs/paper).
 
-![The Now page of the dashboard, running on the built-in simulated receiver](../docs/img/station-now.png)
+![The Now page of the dashboard, running on the built-in simulated receiver](docs/img/station-now.png)
 
 ## Quick start
 
@@ -57,14 +57,17 @@ The quick start above. To add transcripts as well (it builds whisper.cpp and dow
 curl -fsSL https://erikthiart.com/waveglass/station/get.sh | sh -s -- --with-transcripts
 ```
 
-The source goes to `~/waveglass-core`. Run the same line again any time to update.
+The source goes to `~/waveglass-station`, and the driver it builds on to `~/waveglass-core`. Run the same line again any time to update.
 
 ### From the source
 
-You need the driver's build tools (`sudo apt install build-essential libusb-1.0-0-dev pkg-config`, plus `librtlsdr2` for RTL-SDR dongles and `cmake` for transcripts) and the receiver set up to work without root (`sudo linux/setup.sh`, once). Then, from the repository folder:
+You need the driver's build tools (`sudo apt install build-essential libusb-1.0-0-dev pkg-config`, plus `librtlsdr2` for RTL-SDR dongles and `cmake` for transcripts) and the receiver set up to work without root (`sudo linux/setup.sh` in Waveglass Core, once). Clone both repositories side by side, then run the installer from this one:
 
 ```bash
-station/install.sh                       # or: station/install.sh --with-transcripts
+git clone https://github.com/ErikThiart/waveglass-core
+git clone https://github.com/ErikThiart/waveglass-station
+cd waveglass-station
+./install.sh                             # or: ./install.sh --with-transcripts
 ```
 
 That builds it, starts it, makes it start by itself whenever you log in, and adds **Waveglass Station** to the applications menu.
@@ -155,13 +158,13 @@ The summary and table follow the same rules as the [Waveglass Mac app](https://e
 ## Running it by hand
 
 ```bash
-make station
+make                               # needs ../waveglass-core, or CORE=/path/to/it
 build/waveglass-station            # dashboard on port 8457, all network interfaces
 build/waveglass-station -r sim -l 127.0.0.1 -p 9000 -d /tmp/test-history     # no receiver needed
-station/tests/smoke.sh build/waveglass-station                                 # the automatic test
+make test                                                                      # the automatic test
 ```
 
-`-r` picks the receiver (`auto`, `msi2500`, `rtlsdr`, `sim`) whatever the settings say. `-w station/web` serves the dashboard files from the folder instead of the copy built into the program, for working on the page. Logs go to standard error, or `journalctl --user -u waveglass-station` when installed.
+`-r` picks the receiver (`auto`, `msi2500`, `rtlsdr`, `sim`) whatever the settings say. `-w web` serves the dashboard files from the folder instead of the copy built into the program, for working on the page. Logs go to standard error, or `journalctl --user -u waveglass-station` when installed.
 
 The dashboard has no password. Anyone on your network can open it, play the recordings and change the settings, so don't forward its port to the internet.
 
@@ -175,3 +178,11 @@ There is one receiver, so the station takes turns:
 4. **Aircraft** for the chosen minutes in every ten: 1090 MHz, Mode S extended squitters, positions from CPR pairs. The MSi2500 samples at 6 MS/s; an RTL-SDR at 2.4 MS/s, with the signal's envelope resampled to 6 MS/s for the decoder (aircraft decode from the simulator this way; how many a real dongle catches is not yet measured).
 
 The scanner, the activity log and the transmitter fingerprints are ports of the Waveglass Mac app's, so the two produce the same kind of history.
+
+## Bugs, ideas and licence
+
+Bug reports and ideas are welcome as GitHub issues. If it's about the receiver itself rather than the station, [Waveglass Core](https://github.com/ErikThiart/waveglass-core/issues) is the better place.
+
+MIT licence, copyright 2026 Erik Thiart. See [LICENSE](LICENSE).
+
+Made by [Erik Thiart](https://erikthiart.com).

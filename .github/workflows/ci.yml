@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  station:
+    name: Waveglass Station (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64, os: ubuntu-24.04 }
+          - { name: Raspberry Pi 4/5 class arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: ErikThiart/waveglass-core
+          path: core
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev pkg-config librtlsdr-dev
+      - name: Build (warnings are errors)
+        run: make CORE=core CFLAGS="-O2 -g -Werror"
+      - name: Simulator smoke test (scanner, recording, aircraft, API, exports)
+        run: make test CORE=core
