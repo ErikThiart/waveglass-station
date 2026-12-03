@@ -391,7 +391,7 @@ static void one_sweep(void)
     double started = now_s();
 
     for (int i = 0; i < nhops && running; i++) {
-        if (S.plan_changed) return;
+        if (S.plan_changed || remote_wanted()) return;
         rxb->tune(hops[i].centre);
         pthread_mutex_lock(&S.lock);
         S.hop = hops[i].centre;
@@ -452,7 +452,7 @@ static void read_station(double f)
     double t0 = now_s(), next_check = t0 + 1;
     msid_rds_info_t info;
     memset(&info, 0, sizeof info);
-    while (running) {
+    while (running && !remote_wanted()) {
         if (!rx_read(iq, n, 1.0)) break;
         msid_demod_process(d, iq, n, audio, 600);
         size_t mn = 0;
@@ -656,7 +656,7 @@ static void aircraft_session(int minutes)
     float *mag = malloc(sizeof(float) * (size_t)(n * up + 8));
     float *in = malloc(sizeof(float) * (n + 1));
     float prev = 0;
-    while (running && now_s() < S.air_session_end && !S.plan_changed) {
+    while (running && now_s() < S.air_session_end && !S.plan_changed && !remote_wanted()) {
         if (!rx_read(iq, n, 1.0)) { if (!device_ok()) break; continue; }
         if (up == 1) msid_modes_process_iq(m, iq, n);
         else {
@@ -745,7 +745,7 @@ static void record_channel(double f, int mode, const char *band, float snr)
     int capped = 0, hiss = 0, run = 0;
     double lvl = 0, ratio = 0, es = 0, e_frame = 0;
     static float lv[3000]; int nlv = 0;           /* audio level of each frame with signal */
-    while (running && !S.plan_changed) {
+    while (running && !S.plan_changed && !remote_wanted()) {
         if (!rx_read(iq, n, 1.0)) { if (!device_ok()) break; continue; }
         size_t na = msid_demod_process(d, iq, n, audio, 1200);
         float p = msid_demod_channel_power(d);
@@ -859,6 +859,204 @@ static double pick_recording(int *mode, char band[12], float *snr)
     return best;
 }
 
+/* ---- remote listening (the Waveglass Mac app) ----
+ * While an app listens, the scanner stands aside: the radio sits on the app's
+ * channel and streams it (remote.c sends the frames). Scanning resumes a few
+ * seconds after the last app leaves. */
+
+/* IMA ADPCM, 4 bits a sample; each block carries its own starting state. */
+static const int IMA_STEP[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+    1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484,
+    7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+static const int IMA_IDX[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
+
+static size_t adpcm_encode(const int16_t *pcm, size_t n, int *pred, int *idx, uint8_t *out)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        int step = IMA_STEP[*idx], diff = pcm[i] - *pred, code = 0;
+        if (diff < 0) { code = 8; diff = -diff; }
+        int delta = step >> 3;
+        if (diff >= step) { code |= 4; diff -= step; delta += step; }
+        step >>= 1;
+        if (diff >= step) { code |= 2; diff -= step; delta += step; }
+        step >>= 1;
+        if (diff >= step) { code |= 1; delta += step; }
+        *pred += code & 8 ? -delta : delta;
+        if (*pred > 32767) *pred = 32767;
+        if (*pred < -32768) *pred = -32768;
+        *idx += IMA_IDX[code];
+        if (*idx < 0) *idx = 0;
+        if (*idx > 88) *idx = 88;
+        if (i & 1) out[o++] |= (uint8_t)(code << 4); else out[o] = (uint8_t)code;
+    }
+    return (n + 1) / 2;
+}
+
+static void put_le(uint8_t *p, const void *v, size_t n) { memcpy(p, v, n); }   /* the station runs little-endian (x86, ARM) */
+
+static void remote_session(void)
+{
+    const double rate = 2400000;                     /* light on the CPU; a multiple of 480 kHz for the demodulator */
+    const size_t n = (size_t)(rate / 50);           /* 20 ms */
+    const int fftn = 2048, avg = 8, out_bins = 1024;
+    const double usable = rate * 0.40;              /* channel may sit this far from the tuner's centre */
+    static const msid_mode_t MAP[] = { MSID_WFM, MSID_NFM, MSID_AM, MSID_USB, MSID_LSB };
+
+    if (rate != scan_rate && !restart_at(rate)) { sleep(1); return; }
+    msid_demod *d = msid_demod_new(rate);
+    msid_spectrum *sp = msid_spectrum_new((unsigned)fftn);
+    float *iq = malloc(sizeof(float) * 2 * n);
+    float *audio = malloc(sizeof(float) * (n * 48000 / (size_t)rate + 64));
+    int16_t *pcm = malloc(sizeof(int16_t) * 2048);
+    uint8_t *adp = malloc(1100);
+    float *db = malloc(sizeof(float) * (size_t)fftn);
+    int8_t *wide = malloc(2 * n);
+    /* narrow I/Q: the channel mixed to 0 Hz, low-passed and cut to 240 kS/s */
+    enum { NTAPS = 64, DEC = 10 };
+    float taps[NTAPS], hist[2 * NTAPS * 2];
+    msid_lowpass(taps, NTAPS, 100000, rate);
+    memset(hist, 0, sizeof hist);
+    int hpos = 0, dph = 0;
+    int16_t *narrow = malloc(sizeof(int16_t) * 2 * (n / DEC + 2));
+    double ph_re = 1, ph_im = 0;
+
+    remote_tune_t t;
+    unsigned gen = 0;
+    double lo = 0;
+    int first = 1, block = 0, pred = 0, idx = 0;
+    double last_status = 0;
+    while (running && remote_wanted() && !S.reopen && device_ok()) {
+        remote_get(&t);
+        if (first || t.gen != gen) {
+            const band_t *b = band_for(t.freq);
+            int mode = t.mode >= 0 && t.mode < M_COUNT ? t.mode : M_NFM;
+            msid_demod_set_mode(d, MAP[mode], t.bw);
+            double half = msid_demod_bandwidth(d) / 2;
+            double off = t.freq - lo;
+            if (first || fabs(off) + half > usable || fabs(off) - half < 15000) {
+                /* retune, keeping the tuner's own DC spike well clear of the channel */
+                lo = t.freq + (mode == M_WFM ? 400000 : 250000);
+                if (!rxb->supported(lo)) lo = t.freq - (mode == M_WFM ? 400000 : 250000);
+                rxb->tune(lo);
+                rx_discard();
+                msid_spectrum_reset(sp);
+            }
+            msid_demod_set_offset(d, t.freq - lo);
+            msid_demod_set_squelch(d, t.squelch);
+            if (t.gain < 0) rxb->agc(1); else { rxb->agc(0); rxb->gain(t.gain); }
+            set_status(ACT_REMOTE, "Listening for %s on %.4f MHz (%s)", remote_controller()[0] ? remote_controller() : "the Waveglass app",
+                       t.freq / 1e6, b ? b->name : mode_friendly(mode));
+            gen = t.gen;
+            first = 0;
+            last_status = 0;
+        }
+        if (!rx_read(iq, n, 1.0)) continue;
+        block++;
+
+        /* audio: 48 kHz for broadcast FM, 16 kHz for voice */
+        size_t na = msid_demod_process(d, iq, n, audio, n * 48000 / (size_t)rate + 64);
+        int full = t.mode == M_WFM;
+        size_t np = 0;
+        if (full) for (size_t i = 0; i < na && np < 2048; i++) pcm[np++] = (int16_t)lrintf(fmaxf(-1, fminf(1, audio[i])) * 32767);
+        else for (size_t i = 0; i + 2 < na && np < 2048; i += 3) pcm[np++] = (int16_t)lrintf(fmaxf(-1, fminf(1, (audio[i] + audio[i + 1] + audio[i + 2]) / 3)) * 32767);
+        if (np) {
+            uint8_t h[12];
+            uint32_t ar = full ? 48000 : 16000;
+            uint16_t ns = (uint16_t)np;
+            int16_t p0 = (int16_t)pred;
+            put_le(h, &ar, 4); put_le(h + 4, &ns, 2); put_le(h + 6, &p0, 2); h[8] = (uint8_t)idx; h[9] = 0; h[10] = 0; h[11] = 0;
+            size_t an = adpcm_encode(pcm, np, &pred, &idx, adp);
+            remote_push(REMOTE_AUDIO, h, sizeof h, adp, an);
+        }
+
+        /* spectrum, about 17 a second: 8-bit dB, 0.5 dB steps from -130 dBFS */
+        if (block % 3 == 0) {
+            msid_spectrum_average(sp, iq, (unsigned)avg, db);
+            uint8_t q[1024];
+            for (int k = 0; k < out_bins; k++) {
+                float m = fmaxf(db[2 * k], db[2 * k + 1]);
+                float v = (m + 130) * 2;
+                q[k] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+            }
+            uint8_t h[28];
+            double c = lo, r = rate;
+            float fl = -130, st = 0.5f;
+            uint16_t nb = (uint16_t)out_bins, z = 0;
+            put_le(h, &c, 8); put_le(h + 8, &r, 8); put_le(h + 16, &fl, 4); put_le(h + 20, &st, 4); put_le(h + 24, &nb, 2); put_le(h + 26, &z, 2);
+            remote_push(REMOTE_SPECTRUM, h, sizeof h, q, (size_t)out_bins);
+        }
+
+        /* I/Q, only while someone asked for it */
+        int want = remote_iq_wanted();
+        if (want == REMOTE_IQ_WIDE) {
+            for (size_t i = 0; i < 2 * n; i++) { float v = iq[i] * 127; wide[i] = (int8_t)(v > 127 ? 127 : v < -127 ? -127 : lrintf(v)); }
+            uint8_t h[24] = { 0 };
+            double c = lo, r = rate;
+            put_le(h, &c, 8); put_le(h + 8, &r, 8); h[16] = 1;              /* 1 = int8 */
+            remote_push(REMOTE_IQ, h, sizeof h, wide, 2 * n);
+        } else if (want == REMOTE_IQ_NARROW) {
+            double w = -2 * M_PI * (t.freq - lo) / rate, cr = cos(w), ci = sin(w);
+            size_t no = 0;
+            for (size_t i = 0; i < n; i++) {
+                float re = iq[2 * i], im = iq[2 * i + 1];
+                float mr = (float)(re * ph_re - im * ph_im), mi = (float)(re * ph_im + im * ph_re);
+                double nr = ph_re * cr - ph_im * ci; ph_im = ph_re * ci + ph_im * cr; ph_re = nr;
+                hist[2 * hpos] = hist[2 * (hpos + NTAPS)] = mr;
+                hist[2 * hpos + 1] = hist[2 * (hpos + NTAPS) + 1] = mi;
+                hpos = (hpos + 1) % NTAPS;
+                if (++dph == DEC) {
+                    dph = 0;
+                    float sr = 0, si = 0;
+                    const float *hp = hist + 2 * hpos;
+                    for (int k = 0; k < NTAPS; k++) { sr += hp[2 * k] * taps[NTAPS - 1 - k]; si += hp[2 * k + 1] * taps[NTAPS - 1 - k]; }
+                    narrow[2 * no] = (int16_t)lrintf(fmaxf(-1, fminf(1, sr)) * 32767);
+                    narrow[2 * no + 1] = (int16_t)lrintf(fmaxf(-1, fminf(1, si)) * 32767);
+                    no++;
+                }
+            }
+            double g = sqrt(ph_re * ph_re + ph_im * ph_im); ph_re /= g; ph_im /= g;
+            uint8_t h[24] = { 0 };
+            double c = t.freq, r = rate / DEC;
+            put_le(h, &c, 8); put_le(h + 8, &r, 8); h[16] = 2;              /* 2 = int16 */
+            remote_push(REMOTE_IQ, h, sizeof h, narrow, 4 * no);
+        }
+
+        /* status twice a second */
+        double now = now_s();
+        if (now - last_status >= 0.5) {
+            last_status = now;
+            sbuf b; sb_init(&b);
+            sb_puts(&b, "{\"state\":\"listening\",\"freq\":"); sb_jnum(&b, t.freq);
+            sb_puts(&b, ",\"mode\":"); sb_jstr(&b, mode_name(t.mode));
+            sb_puts(&b, ",\"bw\":"); sb_jnum(&b, round(msid_demod_bandwidth(d)));
+            sb_puts(&b, ",\"centre\":"); sb_jnum(&b, lo);
+            sb_puts(&b, ",\"rate\":"); sb_jnum(&b, rate);
+            sb_puts(&b, ",\"power\":"); sb_jnum(&b, round(msid_demod_channel_power(d) * 10) / 10);
+            sb_printf(&b, ",\"squelchOpen\":%s,\"gain\":%d,\"squelch\":", msid_demod_squelch_open(d) ? "true" : "false", t.gain);
+            sb_jnum(&b, t.squelch);
+            sb_printf(&b, ",\"audioRate\":%d,\"lost\":%llu,\"listeners\":", full ? 48000 : 16000, (unsigned long long)rxb->lost());
+            remote_listeners_json(&b);
+            const band_t *bd = band_for(t.freq);
+            sb_puts(&b, ",\"band\":"); sb_jstr(&b, bd ? bd->name : "");
+            sb_puts(&b, ",\"controller\":"); sb_jstr(&b, remote_controller());
+            sb_puts(&b, ",\"receiver\":"); sb_jstr(&b, rxb->label);
+            sb_puts(&b, "}");
+            remote_push(REMOTE_STATUS, NULL, 0, b.s, b.len);
+            sb_free(&b);
+        }
+    }
+    free(iq); free(audio); free(pcm); free(adp); free(db); free(wide); free(narrow);
+    msid_spectrum_free(sp);
+    msid_demod_free(d);
+    rxb->agc(0);
+    rxb->gain(S.set.gain);
+    if (rate != scan_rate) restart_at(scan_rate);
+    logmsg("remote listening ended, back to scanning");
+}
+
 /* ---- main loop ---- */
 
 static void choose_params(void)
@@ -946,13 +1144,15 @@ static void *radio_main(void *arg)
         }
         double now = now_s();
 
-        if (S.set.aircraft_minutes > 0 && now >= S.air_next) {
+        if (remote_wanted()) {
+            remote_session();
+        } else if (S.set.aircraft_minutes > 0 && now >= S.air_next) {
             S.air_next = now + 600;
             aircraft_session(S.set.aircraft_minutes);
         } else if (S.set.fm_names && now >= S.next_fm) {
             double list[4];
             int n = fm_candidates(now, list, 4);
-            for (int i = 0; i < n && running && device_ok() && !S.plan_changed; i++) read_station(list[i]);
+            for (int i = 0; i < n && running && device_ok() && !S.plan_changed && !remote_wanted(); i++) read_station(list[i]);
             double more[1];
             S.next_fm = now_s() + (fm_candidates(now_s(), more, 1) ? 90 : 300);
         } else {

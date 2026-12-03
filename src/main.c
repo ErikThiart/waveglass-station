@@ -132,8 +132,10 @@ int main(int argc, char **argv)
     clips_init();
     notify_start();
     radio_start();
+    remote_init(port);
     int r = web_serve(addr, port);
     g_quit = 1;
+    remote_shutdown();
     radio_stop();
     pthread_mutex_lock(&S.lock);
     logbook_save(1);

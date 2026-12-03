@@ -207,7 +207,7 @@ typedef struct {
     int    setup_done;
 } settings_t;
 
-typedef enum { ACT_STARTING = 0, ACT_NO_RECEIVER, ACT_SCANNING, ACT_FM_NAMES, ACT_AIRCRAFT, ACT_ERROR, ACT_RECORDING } activity_t;
+typedef enum { ACT_STARTING = 0, ACT_NO_RECEIVER, ACT_SCANNING, ACT_FM_NAMES, ACT_AIRCRAFT, ACT_ERROR, ACT_RECORDING, ACT_REMOTE } activity_t;
 
 typedef struct {
     pthread_mutex_t lock;
@@ -308,6 +308,29 @@ void   notify_start(void);
 void   notify_send(const char *title, const char *body);   /* queues; returns at once */
 int    notify_test(char *err, size_t n);
 void   atlas_upload_now(void);
+
+/* remote.c: pairing, mDNS and remote listening for the Waveglass Mac app */
+enum { REMOTE_STATUS = 1, REMOTE_SPECTRUM = 2, REMOTE_AUDIO = 3, REMOTE_IQ = 4 };
+enum { REMOTE_IQ_NARROW = 1, REMOTE_IQ_WIDE = 2 };
+typedef struct {
+    double   freq;              /* the channel, Hz */
+    int      mode;              /* M_* */
+    double   bw;                /* channel width, Hz (0 = the mode's default) */
+    int      gain;              /* -1 = automatic, else 0-102 (station scale) */
+    float    squelch;           /* dBFS, -150 = open */
+    int      unused;
+    unsigned gen;               /* changes on every request */
+} remote_tune_t;
+void   remote_init(int port);
+void   remote_shutdown(void);              /* mDNS goodbye */
+int    remote_handle(int fd, const char *method, const char *path, const char *query, const char *req, const char *body);
+void   remote_alert(const char *title, const char *body);
+int    remote_wanted(void);                  /* an app wants the radio */
+int    remote_iq_wanted(void);               /* 0, REMOTE_IQ_NARROW or REMOTE_IQ_WIDE */
+void   remote_get(remote_tune_t *t);
+void   remote_push(int type, const void *hdr, size_t hl, const void *data, size_t dl);
+void   remote_listeners_json(sbuf *b);
+const char *remote_controller(void);
 
 /* radio.c */
 void  radio_start(void);

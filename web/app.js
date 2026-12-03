@@ -106,6 +106,7 @@ const STATE = {
   'aircraft': ['Watching aircraft', 'live'],
   'recording': ['Recording', 'rec'],
   'error': ['Problem', 'err'],
+  'remote': ['Listening for the Mac app', 'live'],
 };
 let APP = 'Waveglass Station';
 function renderStatus() {
@@ -128,6 +129,7 @@ function renderStatus() {
     'no-receiver': 'Waiting for the receiver',
     'starting': 'Starting up',
     'error': 'Something is wrong',
+    'remote': 'Lent to the Mac app',
   };
   $('#hero-title').textContent = titles[live.activity] || '';
   let detail = live.detail;
@@ -135,6 +137,11 @@ function renderStatus() {
     detail = `Sweeping ${live.hopsPerSweep} slices of spectrum, ${live.sweepSeconds ? live.sweepSeconds.toFixed(1) + ' s' : 'a few seconds'} per sweep. Now at ${mhz(live.hop, 1)}.`;
   if (live.activity === 'recording' && live.recording)
     detail = `Someone is talking on ${mhz(live.recording.freq)}. Scanning carries on when they stop.`;
+  if (live.activity === 'remote' && live.remote) {
+    const who = live.remote.listeners.length ? live.remote.listeners.join(' and ') : 'The Mac app';
+    detail = `${who} ${live.remote.listeners.length > 1 ? 'are' : 'is'} listening through this radio. ${live.detail.replace(/^Listening for .*? on /, 'Tuned to ')}. Scanning resumes when ${live.remote.listeners.length > 1 ? 'they stop' : 'it stops'}.`;
+  }
+  $('#remote-resume').hidden = live.activity !== 'remote';
   $('#hero-detail').textContent = detail;
   $('#h-sweep').textContent = live.sweepSeconds ? live.sweepSeconds.toFixed(1) : '–';
   $('#h-scanned').textContent = live.scannedTotal ? dur(live.scannedTotal) : '–';
@@ -769,6 +776,35 @@ function suGrid() {             // the setup's location box: a position or a squ
 $('#su-grid').addEventListener('input', suGrid);
 $('#su-find').addEventListener('click', () => here(g => { $('#su-grid').value = g; suGrid(); }));
 
+// ---- remote access (the Waveglass Mac app) ----
+let remote = null;
+async function loadRemote() {
+  try { remote = await get('/api/remote/clients'); } catch { return; }
+  renderRemote();
+}
+function renderRemote() {
+  if (!remote) return;
+  const p = remote.pairing;
+  $('#pair-box').hidden = !p;
+  if (p) $('#pair-code').textContent = p.code.slice(0, 3) + ' ' + p.code.slice(3);
+  $('#pair-start').textContent = p ? 'New code' : 'Pair a Mac';
+  $('#paired').innerHTML = remote.clients.map(c => `<div class="item"><div class="lbl"><b>${esc(c.name)}</b><small>Paired ${ago(c.added)}${c.seen > c.added + 60 ? ', last used ' + ago(c.seen) : ''}</small></div>
+    <div class="ctl"><button class="btn small ghost" data-forget="${esc(c.id)}" type="button">Remove</button></div></div>`).join('');
+}
+$('#pair-start').addEventListener('click', async () => {
+  try { remote = await post('/api/remote/pair-start', {}); renderRemote(); } catch (e) { toast(e.message); }
+  clearInterval(loadRemote.t);
+  loadRemote.t = setInterval(() => { if (tab === 'settings') loadRemote(); }, 3000);
+});
+$('#paired').addEventListener('click', async e => {
+  const b = e.target.closest('[data-forget]');
+  if (!b || !confirm('Remove this Mac? It will need a new pairing code to connect again.')) return;
+  try { await post('/api/remote/forget', { id: b.dataset.forget }); loadRemote(); } catch (err) { toast(err.message); }
+});
+$('#remote-resume').addEventListener('click', async () => {
+  try { await post('/api/remote/resume', {}); toast('Scanning resumes in a moment.'); } catch (e) { toast(e.message); }
+});
+
 // ---- loop ----
 function render() {
   renderStatus();
@@ -779,7 +815,7 @@ function render() {
   if (tab === 'transmitters') renderXmtrs();
   if (tab === 'fm') renderStations();
   if (tab === 'aircraft') { renderAircraft(); renderPlanes(); }
-  if (tab === 'settings') renderSettings();
+  if (tab === 'settings') { renderSettings(); loadRemote(); }
 }
 
 async function poll() {

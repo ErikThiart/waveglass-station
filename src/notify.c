@@ -93,6 +93,7 @@ static const char *send_now(const char *title, const char *body, const settings_
 
 void notify_send(const char *title, const char *body)
 {
+    remote_alert(title, body);              /* the Mac app shows these too */
     pthread_mutex_lock(&qlk);
     if ((qtail + 1) % QMAX != qhead) {
         snprintf(q[qtail].title, sizeof q[qtail].title, "%s", title);

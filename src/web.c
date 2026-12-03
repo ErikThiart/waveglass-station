@@ -72,7 +72,7 @@ static void respond_json(int fd, sbuf *b) { respond(fd, 200, "application/json; 
 
 /* ---- API ---- */
 
-static const char *ACT[] = { "starting", "no-receiver", "scanning", "fm-names", "aircraft", "error", "recording" };
+static const char *ACT[] = { "starting", "no-receiver", "scanning", "fm-names", "aircraft", "error", "recording", "remote" };
 
 static const char *band_name(const char *id)
 {
@@ -100,6 +100,7 @@ static void api_live(sbuf *b)
     sb_puts(b, ",\"scannedTotal\":"); sb_jnum(b, round(S.scanned_total));
     sb_puts(b, ",\"place\":"); sb_jstr(b, S.set.place);
     sb_printf(b, ",\"samplesLost\":%llu", (unsigned long long)S.samples_lost);
+    if (S.activity == ACT_REMOTE) { sb_puts(b, ",\"remote\":{\"listeners\":"); remote_listeners_json(b); sb_puts(b, "}"); }
 
     /* on air now: voice channels heard in the last sweep (the scanner's carrier limit) */
     double voice_min = S.voice_min_bw > 0 ? S.voice_min_bw : 2500;
@@ -643,8 +644,9 @@ static void *conn_main(void *arg)
 
     char method[8] = "", path[512] = "";
     sscanf(req.s, "%7s %511s", method, path);
-    char *q = strchr(path, '?'), query[256] = "";
+    char *q = strchr(path, '?'), query[256] = "", rawq[512] = "";
     if (q) {
+        snprintf(rawq, sizeof rawq, "%s", q + 1);
         *q = 0;
         const char *qp = strstr(q + 1, "q=");
         if (qp && (qp == q + 1 || qp[-1] == '&')) {
@@ -654,6 +656,7 @@ static void *conn_main(void *arg)
         }
     }
     const char *body = req.s + head_end;
+    if (remote_handle(fd, method, path, rawq, req.s, body)) goto out;
 
     if (!strcmp(method, "GET")) {
         sbuf b; sb_init(&b);

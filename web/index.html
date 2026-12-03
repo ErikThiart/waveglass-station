@@ -39,6 +39,7 @@
       <div class="hero-main">
         <div class="hero-title" id="hero-title">Connecting to the station…</div>
         <div class="hero-detail" id="hero-detail"></div>
+        <button class="btn small ghost" id="remote-resume" type="button" hidden>Resume scanning</button>
       </div>
       <div class="hero-stats">
         <div><span class="num" id="h-sweep">–</span><span class="lbl">seconds per sweep</span></div>
@@ -217,6 +218,15 @@
     <div class="group">
       <div class="item"><div class="lbl"><b>Name</b><small>Shown at the top, for example "Kitchen window".</small></div><div class="ctl"><input type="text" id="s-place" maxlength="60" placeholder="My radio"></div></div>
       <div class="item"><div class="lbl"><b>Antenna</b><small>Goes with the research data, for example "telescopic, indoors".</small></div><div class="ctl"><input type="text" id="s-antenna" maxlength="60" placeholder="telescopic, indoors"></div></div>
+    </div>
+
+    <h2 class="sec">Remote access</h2>
+    <div class="group" id="remote">
+      <div class="item"><div class="lbl"><b>Waveglass for Mac</b><small>The Mac app finds this station on your network and can listen through its radio from anywhere in the house. Scanning pauses while it listens and resumes when it stops.</small></div>
+        <div class="ctl"><button class="btn small" id="pair-start" type="button">Pair a Mac</button></div></div>
+      <div class="item" id="pair-box" hidden><div class="lbl"><b>Pairing code</b><small>Type this in the Mac app under Stations. It works once, for 5 minutes.</small></div><div class="ctl"><span class="pair-code" id="pair-code"></span></div></div>
+      <div id="paired"></div>
+      <div class="item"><div class="lbl"><small>Away from home? Install Tailscale on this computer and on the Mac and add the station by its Tailscale name. Nothing is opened to the internet.</small></div></div>
     </div>
 
     <details class="group adv">
