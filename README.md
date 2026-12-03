@@ -59,7 +59,7 @@ The [guide](docs/GUIDE.md) covers each of these in detail.
 | Linux PC or laptop, x86_64 | Ran around the clock on a laptop with Linux Mint. |
 | Raspberry Pi 3, 32-bit systems | Not supported. |
 
-If both kinds of receiver are plugged in, the station uses the MSi2500. Settings → Receiver changes that. A Pi 4 needs a good power supply; [contrib/pi4-usb-watchdog](contrib/pi4-usb-watchdog/) recovers from the Pi 4's USB hub dropping off the bus.
+If both kinds of receiver are plugged in, the station uses the MSi2500. Settings → Receiver changes that. A Pi 4 needs a good power supply; [contrib/pi4-usb-watchdog](contrib/pi4-usb-watchdog/) resets the Pi 4's USB by itself when its hub drops off the bus or the receiver stops sending.
 
 ## Privacy and security
 
