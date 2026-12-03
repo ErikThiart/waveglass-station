@@ -329,3 +329,6 @@ mark { background: rgba(46,196,182,.28); color: inherit; border-radius: 3px; pad
   input[type=range] { width: 100%; }
   .setup-card { padding: 22px; }
 }
+
+.pair-code { font: 600 26px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; color: var(--frost); font-variant-numeric: tabular-nums; }
+#remote-resume { margin-top: 12px; }
