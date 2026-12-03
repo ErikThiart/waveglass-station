@@ -1,7 +1,7 @@
 #!/bin/sh
 # Waveglass Station smoke test: run the program on its built-in simulated receiver and
 # check that the scanner, recording, aircraft decoding, the API and the exports work.
-#   station/tests/smoke.sh build/waveglass-station
+#   tests/smoke.sh build/waveglass-station   (or: make test)
 set -e
 BIN=${1:-build/waveglass-station}
 PORT=${PORT:-18457}

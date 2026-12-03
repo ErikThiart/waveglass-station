@@ -5,12 +5,14 @@
 #   curl -fsSL https://erikthiart.com/waveglass/station/get.sh | sh -s -- --with-transcripts
 #
 # It installs the build tools and USB library (asks for your password once), lets your
-# user reach MSi2500 and RTL-SDR receivers, downloads the source to ~/waveglass-core,
+# user reach MSi2500 and RTL-SDR receivers, downloads the source to ~/waveglass-core and ~/waveglass-station,
 # builds it, and starts the station. Run it again any time to update.
 set -e
 
-REPO=${WAVEGLASS_REPO:-https://github.com/ErikThiart/waveglass-core.git}
-SRC=${WAVEGLASS_SRC:-$HOME/waveglass-core}
+CORE_REPO=${WAVEGLASS_CORE_REPO:-https://github.com/ErikThiart/waveglass-core.git}
+STATION_REPO=${WAVEGLASS_REPO:-https://github.com/ErikThiart/waveglass-station.git}
+CORE=${WAVEGLASS_CORE:-$HOME/waveglass-core}
+SRC=${WAVEGLASS_SRC:-$HOME/waveglass-station}
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
@@ -68,11 +70,16 @@ $SUDO udevadm trigger 2>/dev/null || true
 $SUDO loginctl enable-linger "$USER" 2>/dev/null || true
 
 say "3/4  Downloading Waveglass"
-if [ -d "$SRC/.git" ]; then git -C "$SRC" pull -q --ff-only
-else git clone -q --depth 1 "$REPO" "$SRC"; fi
+# the driver and the station live in two repositories, side by side
+fetch() {
+    if [ -d "$2/.git" ]; then git -C "$2" pull -q --ff-only
+    else git clone -q --depth 1 "$1" "$2"; fi
+}
+fetch "$CORE_REPO" "$CORE"
+fetch "$STATION_REPO" "$SRC"
 
 say "4/4  Building and starting the station"
-sh "$SRC/station/install.sh" "$@"
+WAVEGLASS_CORE="$CORE" sh "$SRC/install.sh" "$@"
 
 echo
 echo "If the receiver was already plugged in, unplug it and plug it back in once."

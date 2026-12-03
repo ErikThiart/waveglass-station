@@ -2,13 +2,13 @@
 # Install Waveglass Station for this user: build it, start it now and at every boot,
 # and add "Waveglass Station" to the applications menu. No root needed.
 #
-#   station/install.sh                      install or update
-#   station/install.sh --with-transcripts   also build whisper.cpp and fetch a speech model
+#   ./install.sh                            install or update
+#   ./install.sh --with-transcripts         also build whisper.cpp and fetch a speech model
 #                                           (base.en, 142 MB; tiny.en, 75 MB, on a Raspberry Pi;
 #                                           --with-transcripts=tiny|base|small to choose)
-#   station/install.sh --remove             stop it and remove it (the history is kept)
+#   ./install.sh --remove                   stop it and remove it (the history is kept)
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 ID=waveglass-station
 NAME="Waveglass Station"
@@ -39,7 +39,7 @@ for a in "$@"; do
 done
 
 echo "Building..."
-make -s all station >/dev/null
+make -s CORE="${WAVEGLASS_CORE:-../waveglass-core}" >/dev/null
 
 # the earlier name: stop its service; the program moves its history over on first start
 if [ -f "$UNIT_DIR/$OLD.service" ]; then
@@ -52,7 +52,7 @@ fi
 mkdir -p "$HOME/.local/bin" "$UNIT_DIR" "$(dirname "$APP")" "$(dirname "$ICON")"
 systemctl --user stop "$ID" 2>/dev/null || true
 install -m 755 "build/$ID" "$BIN"
-install -m 644 station/web/icon.svg "$ICON"
+install -m 644 web/icon.svg "$ICON"
 
 if [ -n "$TRANSCRIPTS" ]; then
     command -v cmake >/dev/null || { echo "Transcripts need cmake: sudo apt install cmake"; exit 1; }
