@@ -36,6 +36,14 @@ static pthread_t  thread;
 static volatile int running;
 static const rx_backend *rxb;         /* the receiver in use */
 static int    rx_open_ok;
+static double rx_opened_at;          /* when the receiver last opened */
+static int    rx_quick_losses;       /* times in a row it stopped soon after opening */
+
+/* A receiver that opens but stops sending again within a minute, three times in a
+ * row, is stuck on the USB bus (it happens on the Raspberry Pi 4 after a failed
+ * restart): only resetting the USB controller brings it back, and that needs root.
+ * The station leaves this file for the USB watchdog (contrib/pi4-usb-watchdog). */
+#define USB_STUCK_FLAG "/dev/shm/waveglass-usb-stuck"
 
 /* scanning parameters, from the receiver (and light mode) */
 static double scan_rate = 7200000;
@@ -1097,6 +1105,7 @@ static int open_receiver(void)
         return 0;
     }
     rx_open_ok = 1;
+    rx_opened_at = now_s();
     if (spec) msid_spectrum_free(spec);
     spec = msid_spectrum_new((unsigned)fft_size);
     nhops = 0;
@@ -1164,8 +1173,21 @@ static void *radio_main(void *arg)
         }
 
         if (!device_ok()) {
-            logmsg("receiver lost");
+            int quick = now_s() - rx_opened_at < 60;
+            rx_quick_losses = quick ? rx_quick_losses + 1 : 1;
             close_receiver();
+            if (rx_quick_losses >= 3 && rxb && rxb->count() > 0) {
+                /* still on the bus but sending nothing: ask for a USB reset */
+                logmsg("receiver stopped sending %d times in a row: asking the USB watchdog to reset USB", rx_quick_losses);
+                FILE *f = fopen(USB_STUCK_FLAG, "w");
+                if (f) { fprintf(f, "%.0f\n", now_s()); fclose(f); }
+                rx_quick_losses = 0;
+                set_status(ACT_NO_RECEIVER, "The receiver stopped sending. Resetting USB; if it doesn't come back, unplug it and plug it back in.");
+                pthread_mutex_lock(&S.lock); S.receiver_present = 0; pthread_mutex_unlock(&S.lock);
+                sleep(15);                /* the watchdog checks every few seconds; the reset takes about 10 s */
+                continue;
+            }
+            logmsg("receiver lost");
             set_status(ACT_NO_RECEIVER, "The receiver was unplugged. Plug it back in and listening resumes by itself.");
             pthread_mutex_lock(&S.lock); S.receiver_present = 0; pthread_mutex_unlock(&S.lock);
             sleep(2);

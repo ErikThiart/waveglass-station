@@ -1,11 +1,16 @@
 #!/bin/sh
 # Waveglass USB watchdog for the Raspberry Pi 4.
 # The Pi 4's USB ports hang off a VL805 hub (2109:3431) behind the PCIe xHCI
-# controller. If that hub drops off the bus, every USB port stays dead until the
-# controller is reset. This checks every 20 s and resets the controller when the
-# hub has been gone for 5 s, at most once every 2 minutes.
+# controller. Two things go wrong now and then, and only a reset of that
+# controller fixes them:
+#  - the hub drops off the bus, and every USB port is dead;
+#  - the receiver stays on the bus but stops sending samples. Station notices
+#    (it opens, then stops again, three times in a row) and leaves
+#    /dev/shm/waveglass-usb-stuck for this watchdog.
+# This checks every 5 s and resets the controller, at most once every 2 minutes.
 PCI=0000:01:00.0
 DRV=/sys/bus/pci/drivers/xhci_hcd
+FLAG=/dev/shm/waveglass-usb-stuck
 last=-1000
 
 hub_present() {
@@ -16,28 +21,32 @@ hub_present() {
   return 1
 }
 
+reset_usb() {   # $1: why
+  now=$(cut -d. -f1 /proc/uptime)
+  if [ $((now - last)) -lt 120 ]; then return; fi
+  echo "$1: resetting the USB controller ($PCI)"
+  [ -e "$DRV/$PCI" ] && echo "$PCI" > "$DRV/unbind"
+  sleep 2
+  echo "$PCI" > "$DRV/bind" 2>/dev/null || echo "rebinding the USB controller failed"
+  last=$now
+  sleep 8
+  if hub_present; then echo "USB is back"; else echo "the USB hub is still missing"; fi
+}
+
 # only on a Pi 4 (the VL805 behind 0000:01:00.0); elsewhere, do nothing
 if [ ! -e "/sys/bus/pci/devices/$PCI" ] || ! hub_present; then
   echo "no Raspberry Pi 4 USB hub found at start: nothing to watch"
   exec sleep infinity
 fi
-echo "watching the USB hub"
+echo "watching the USB hub and the receiver"
 
 while :; do
-  if ! hub_present; then
+  if [ -e "$FLAG" ]; then
+    rm -f "$FLAG"
+    reset_usb "the receiver stopped sending"
+  elif ! hub_present; then
     sleep 5                                   # let a normal re-enumeration finish
-    if ! hub_present; then
-      now=$(cut -d. -f1 /proc/uptime)
-      if [ $((now - last)) -ge 120 ]; then
-        echo "USB hub missing: resetting the USB controller ($PCI)"
-        [ -e "$DRV/$PCI" ] && echo "$PCI" > "$DRV/unbind"
-        sleep 2
-        echo "$PCI" > "$DRV/bind" 2>/dev/null || echo "rebinding the USB controller failed"
-        last=$now
-        sleep 8
-        if hub_present; then echo "USB hub back"; else echo "USB hub still missing"; fi
-      fi
-    fi
+    hub_present || reset_usb "the USB hub is missing"
   fi
-  sleep 20
+  sleep 5
 done
