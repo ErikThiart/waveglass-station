@@ -260,9 +260,32 @@ static void find_whisper(void)
    back as the whole transcript on noise: 118 of 233 transcripts on the Pi were nothing but
    its words (2026-12-06). WG_PROMPT sets one for experiments. */
 
+/* Whisper stuck in a loop: the segment is one short phrase said three or more times
+   ("Look at him, look at him, look at him, ..."). Real radio calls don't do that. */
+static int is_loop(const char *text)
+{
+    char w[64][24];
+    int n = 0;
+    for (const char *p = text; *p && n < 64; ) {
+        while (*p && !((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'))) p++;
+        int l = 0;
+        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '\'') {
+            if (l < 23) w[n][l++] = (char)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p);
+            p++;
+        }
+        if (l) { w[n][l] = 0; n++; }
+    }
+    for (int per = 1; per * 3 <= n; per++) {
+        int same = 1;
+        for (int i = per; i < n && same; i++) same = !strcmp(w[i], w[i % per]);
+        if (same) return 1;
+    }
+    return 0;
+}
+
 /* Whisper's JSON (-ojf) to text, leaving out each segment whose words whisper itself
    was unsure of: the mean probability of its tokens under WG_MIN_CONFIDENCE (0.5). Made-up
-   phrases on noise score low; speech it actually hears scores high. */
+   phrases on noise often score low, and the rest are mostly loops (above). */
 static char *confident_text(const char *json)
 {
     jval *j = json_parse(json);
@@ -279,7 +302,7 @@ static char *confident_text(const char *json)
             if (tt && !strncmp(tt, "[_", 2)) continue;          /* timestamps and other markers */
             sum += json_num(t, "p", 0); n++;
         }
-        if (text && n && sum / n >= min_p) { sb_puts(&b, text); sb_puts(&b, "\n"); }
+        if (text && n && sum / n >= min_p && !is_loop(text)) { sb_puts(&b, text); sb_puts(&b, "\n"); }
     }
     json_free(j);
     return b.s;

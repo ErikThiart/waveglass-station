@@ -53,7 +53,7 @@ The service restarts itself whenever it stops, and logs to the system journal: `
 
 Star a channel (☆ on the Now or Busy times page) and set Settings → Recording to *Starred channels*. When someone talks on it, the scanner stays on the channel and saves the call as a 16 kHz mono WAV file until it has been quiet for two seconds, up to a minute. Then scanning carries on. *Every voice channel* records every call instead.
 
-With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD decides whether a recording has speech in it at all; recordings without any are deleted. Transcripts are in English. Whisper rates each stretch of text it writes, and a stretch it was less than 50% sure of is left out (`WG_MIN_CONFIDENCE` changes that). The Recordings page plays them, shows the text and searches it.
+With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD decides whether a recording has speech in it at all; recordings without any are deleted. Transcripts are in English. Whisper rates each stretch of text it writes, and a stretch it was less than 50% sure of is left out (`WG_MIN_CONFIDENCE` changes that), as is one short phrase repeated three or more times, which is whisper stuck in a loop. The Recordings page plays them, shows the text and searches it.
 
 Recordings are kept within a size limit (500 MB by default, about four hours of speech), oldest removed first, and stop while the disk has less than 300 MB free.
 
