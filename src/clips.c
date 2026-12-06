@@ -217,11 +217,10 @@ static void find_whisper(void)
     else if (S.set.whisper_model[0] && access(S.set.whisper_model, R_OK) == 0)
         snprintf(found_model, sizeof found_model, "%s", S.set.whisper_model);
     else {
-        /* on a Raspberry Pi the tiny model first: a Pi 4 does a 65 s recording in 21 s with
-           it on 3 cores (research log, 2026-12-03) */
-        const char *pc[] = { "ggml-base.en.bin", "ggml-base.bin", "ggml-tiny.en.bin", "ggml-tiny.bin", "ggml-small.en.bin", NULL };
-        const char *pi[] = { "ggml-tiny.en.bin", "ggml-tiny.bin", "ggml-base.en.bin", "ggml-base.bin", "ggml-small.en.bin", NULL };
-        const char **models = is_raspberry_pi() ? pi : pc;
+        /* English-only models first. base.en on a Raspberry Pi too: with Silero gating out
+           the recordings that have no speech (most of them), a Pi 4 on 3 cores has time for
+           it, and tiny.en got too much wrong (2026-12-06) */
+        const char *models[] = { "ggml-base.en.bin", "ggml-tiny.en.bin", "ggml-small.en.bin", "ggml-base.bin", "ggml-tiny.bin", NULL };
         char c[1200];
         for (int i = 0; models[i] && !found_model[0]; i++) {
             snprintf(c, sizeof c, "%s/%s", base, models[i]);
@@ -257,14 +256,63 @@ static void find_whisper(void)
 }
 
 /* Run whisper on one file; returns the text (malloc'd) or NULL. */
-/* A hint for whisper: the words two-way radio is full of (WG_NO_PROMPT=1 leaves it out) */
-static const char *PROMPT = "Two-way radio traffic. Copy, over. Roger. Standby. Go ahead. Affirmative. Negative. Say again. Out.";
+/* No hint by default. The old one ("Copy, over. Roger. Standby. Go ahead. ... Out.") came
+   back as the whole transcript on noise: 118 of 233 transcripts on the Pi were nothing but
+   its words (2026-12-06). WG_PROMPT sets one for experiments. */
+
+/* Whisper stuck in a loop: the segment is one short phrase said three or more times
+   ("Look at him, look at him, look at him, ..."). Real radio calls don't do that. */
+static int is_loop(const char *text)
+{
+    char w[64][24];
+    int n = 0;
+    for (const char *p = text; *p && n < 64; ) {
+        while (*p && !((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'))) p++;
+        int l = 0;
+        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '\'') {
+            if (l < 23) w[n][l++] = (char)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p);
+            p++;
+        }
+        if (l) { w[n][l] = 0; n++; }
+    }
+    for (int per = 1; per * 3 <= n; per++) {
+        int same = 1;
+        for (int i = per; i < n && same; i++) same = !strcmp(w[i], w[i % per]);
+        if (same) return 1;
+    }
+    return 0;
+}
+
+/* Whisper's JSON (-ojf) to text, leaving out each segment whose words whisper itself
+   was unsure of: the mean probability of its tokens under WG_MIN_CONFIDENCE (0.5). Made-up
+   phrases on noise often score low, and the rest are mostly loops (above). */
+static char *confident_text(const char *json)
+{
+    jval *j = json_parse(json);
+    if (!j) return NULL;
+    double min_p = getenv("WG_MIN_CONFIDENCE") ? atof(getenv("WG_MIN_CONFIDENCE")) : 0.5;
+    sbuf b; sb_init(&b); sb_puts(&b, "");
+    jval *tr = json_get(j, "transcription");
+    for (jval *seg = tr ? tr->child : NULL; seg; seg = seg->next) {
+        const char *text = json_str(seg, "text");
+        jval *toks = json_get(seg, "tokens");
+        double sum = 0; int n = 0;
+        for (jval *t = toks ? toks->child : NULL; t; t = t->next) {
+            const char *tt = json_str(t, "text");
+            if (tt && !strncmp(tt, "[_", 2)) continue;          /* timestamps and other markers */
+            sum += json_num(t, "p", 0); n++;
+        }
+        if (text && n && sum / n >= min_p && !is_loop(text)) { sb_puts(&b, text); sb_puts(&b, "\n"); }
+    }
+    json_free(j);
+    return b.s;
+}
 
 static char *transcribe(const char *wav, int vad)
 {
     char out[1400], txt[1500];
     snprintf(out, sizeof out, "%s/whisper-out-%d", S.dir, (int)getpid());
-    snprintf(txt, sizeof txt, "%s.txt", out);
+    snprintf(txt, sizeof txt, "%s.json", out);
     unlink(txt);
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
     char threads[24];
@@ -282,23 +330,25 @@ static char *transcribe(const char *wav, int vad)
         const char *argv[32];
         int a = 0;
         argv[a++] = found_bin; argv[a++] = "-m"; argv[a++] = found_model; argv[a++] = "-f"; argv[a++] = wav;
-        argv[a++] = "-t"; argv[a++] = threads; argv[a++] = "-l"; argv[a++] = "auto"; argv[a++] = "-nt"; argv[a++] = "-np";
+        argv[a++] = "-t"; argv[a++] = threads; argv[a++] = "-l"; argv[a++] = "en"; argv[a++] = "-nt"; argv[a++] = "-np";
         if (vad && found_vad[0]) {
             argv[a++] = "--vad"; argv[a++] = "-vm"; argv[a++] = found_vad;
             /* experiments: WG_VAD_THRESHOLD (0.5), WG_VAD_PAD (ms, 30) */
             if (getenv("WG_VAD_THRESHOLD")) { argv[a++] = "-vt"; argv[a++] = getenv("WG_VAD_THRESHOLD"); }
             if (getenv("WG_VAD_PAD")) { argv[a++] = "-vp"; argv[a++] = getenv("WG_VAD_PAD"); }
         }
-        if (!getenv("WG_NO_PROMPT")) { argv[a++] = "--prompt"; argv[a++] = PROMPT; }
-        argv[a++] = "-otxt"; argv[a++] = "-of"; argv[a++] = out; argv[a] = NULL;
+        if (getenv("WG_PROMPT")) { argv[a++] = "--prompt"; argv[a++] = getenv("WG_PROMPT"); }
+        argv[a++] = "-ojf"; argv[a++] = "-of"; argv[a++] = out; argv[a] = NULL;
         execv(found_bin, (char *const *)argv);
         _exit(127);
     }
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) return NULL;
-    char *t = read_file(txt, NULL);
+    char *js = read_file(txt, NULL);
     unlink(txt);
+    char *t = js ? confident_text(js) : NULL;
+    free(js);
     if (!t) return NULL;
     /* one line, without whisper's sound labels ("(music)", "[BLANK_AUDIO]", "*static*", notes) */
     char *o = t;
