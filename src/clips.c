@@ -350,6 +350,10 @@ static char *transcribe(const char *wav, int vad, int gate)
     snprintf(txt, sizeof txt, "%s.json", out);
     unlink(txt);
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    /* 50 encoder steps a second, plus a second of slack; 1500 is the full 30 s */
+    char actx[16] = "";
+    double secs = wav_seconds(wav);
+    if (secs > 0 && secs < 29) snprintf(actx, sizeof actx, "%d", (int)((secs + 1) * 50));
     char threads[24];
     /* half the cores, at most 4; on a Raspberry Pi 3, leaving one for the radio: a Pi 4
        with all 4 cores transcribing restarted every time (research log, 2026-12-03) */
@@ -378,6 +382,13 @@ static char *transcribe(const char *wav, int vad, int gate)
            first off, ..."): one 25 s clip took 265 s on the Pi (2026-12-06). WG_FALLBACK
            puts it back. */
         if (!getenv("WG_FALLBACK")) argv[a++] = "-nf";
+        /* Greedy decoding (WG_BEAM sets a beam size), and the encoder sized to the clip
+           instead of whisper's fixed 30 s window (WG_FULL_WINDOW turns that off). On the Pi
+           a 3.8 s clip took 15 s with beam 5 and the 30 s window, 4.5 s with both changed;
+           on the 60 test clips nothing more was made up and as much speech was kept
+           (transcribe-eval, 2026-12-06). */
+        argv[a++] = "-bs"; argv[a++] = getenv("WG_BEAM") ? getenv("WG_BEAM") : "1";
+        if (!getenv("WG_FULL_WINDOW") && actx[0]) { argv[a++] = "-ac"; argv[a++] = actx; }
         if (getenv("WG_MAX_CONTEXT")) { argv[a++] = "-mc"; argv[a++] = getenv("WG_MAX_CONTEXT"); }
         argv[a++] = "-ojf"; argv[a++] = "-of"; argv[a++] = out; argv[a] = NULL;
         execv(found_bin, (char *const *)argv);

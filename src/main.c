@@ -103,17 +103,23 @@ int main(int argc, char **argv)
     if (mkdirs(S.dir) != 0) { logmsg("can't create %s: %s", S.dir, strerror(errno)); return 1; }
 
     chmod(S.dir, 0700);
-    if (transcribe_only) {           /* research: -T file.wav prints what the station would make of it */
-        voice_stats_t vs; double secs = 0;
-        char *t = clips_transcribe_file(transcribe_only, &vs, &secs);
-        sbuf b; sb_init(&b);
-        sb_puts(&b, "{\"file\":"); sb_jstr(&b, transcribe_only);
-        sb_printf(&b, ",\"rnnoise\":%d,\"rnSpeech\":%.3f,\"rnVad\":%.3f,\"gainDb\":%.1f,\"seconds\":%.2f,\"text\":",
-                  vs.rnnoise, vs.rn_speech, vs.rn_vad_mean, vs.gain_db, secs);
-        sb_jstr(&b, t ? t : ""); sb_puts(&b, "}\n");
-        fputs(b.s, stdout);
-        sb_free(&b); free(t);
-        return t ? 0 : 1;
+    if (transcribe_only) {           /* research: -T a.wav [b.wav ...] prints what the station would make of each */
+        int bad = 0;
+        for (int i = optind - 1; i < argc; i++) {
+            const char *f = i < optind ? transcribe_only : argv[i];
+            voice_stats_t vs; double secs = 0;
+            char *t = clips_transcribe_file(f, &vs, &secs);
+            sbuf b; sb_init(&b);
+            sb_puts(&b, "{\"file\":"); sb_jstr(&b, f);
+            sb_printf(&b, ",\"rnnoise\":%d,\"rnSpeech\":%.3f,\"rnVad\":%.3f,\"gainDb\":%.1f,\"seconds\":%.2f,\"text\":",
+                      vs.rnnoise, vs.rn_speech, vs.rn_vad_mean, vs.gain_db, secs);
+            sb_jstr(&b, t ? t : ""); sb_puts(&b, "}\n");
+            fputs(b.s, stdout); fflush(stdout);
+            sb_free(&b);
+            bad |= !t;
+            free(t);
+        }
+        return bad;
     }
     week_hour_init();
     S.started = now_s();
