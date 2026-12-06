@@ -275,22 +275,23 @@ static int is_loop(const char *text)
         }
         if (l) { w[n][l] = 0; n++; }
     }
-    for (int per = 1; per * 3 <= n; per++) {
-        int same = 1;
-        for (int i = per; i < n && same; i++) same = !strcmp(w[i], w[i % per]);
-        if (same) return 1;
+    /* a phrase of up to 8 words, repeated so that at least 70% of the words follow it:
+       catches "I've taken it, taken it, I've taken it, I've taken it, ..." too */
+    for (int per = 1; per <= 8 && per * 3 <= n; per++) {
+        int same = 0;
+        for (int i = per; i < n; i++) same += !strcmp(w[i], w[i - per]);
+        if (same * 10 >= (n - per) * 7) return 1;
     }
     return 0;
 }
 
 /* Whisper's JSON (-ojf) to text, leaving out each segment whose words whisper itself
-   was unsure of: the mean probability of its tokens under WG_MIN_CONFIDENCE (0.5). Made-up
-   phrases on noise often score low, and the rest are mostly loops (above). */
-static char *confident_text(const char *json)
+   was unsure of: the mean probability of its tokens under WG_MIN_CONFIDENCE (0.3). At 0.5
+   it dropped most of the real speech too (6 of 17 clips kept at 0.3, 2 at 0.5; 2026-12-06). */
+static char *confident_text(const char *json, double min_p)
 {
     jval *j = json_parse(json);
     if (!j) return NULL;
-    double min_p = getenv("WG_MIN_CONFIDENCE") ? atof(getenv("WG_MIN_CONFIDENCE")) : 0.5;
     sbuf b; sb_init(&b); sb_puts(&b, "");
     jval *tr = json_get(j, "transcription");
     for (jval *seg = tr ? tr->child : NULL; seg; seg = seg->next) {
@@ -308,7 +309,41 @@ static char *confident_text(const char *json)
     return b.s;
 }
 
-static char *transcribe(const char *wav, int vad)
+/* Length of a WAV file in seconds, from its header and size; 0 if it can't tell. */
+static double wav_seconds(const char *path)
+{
+    unsigned char h[44];
+    struct stat sb;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, h, sizeof h);
+    int ok = fstat(fd, &sb) == 0;
+    close(fd);
+    if (r != (ssize_t)sizeof h || !ok || memcmp(h, "RIFF", 4)) return 0;
+    double rate = h[24] | h[25] << 8 | h[26] << 16 | (unsigned)h[27] << 24;
+    double ch = h[22] | h[23] << 8, bits = h[34] | h[35] << 8;
+    if (rate <= 0 || ch <= 0 || bits <= 0) return 0;
+    return (double)(sb.st_size - 44) / (rate * ch * bits / 8);
+}
+
+/* WG_KEEP_JSON=<dir> keeps whisper's raw JSON for each pass, for tuning the filters. */
+static void keep_json(const char *wav, const char *pass, const char *js, double secs, int killed)
+{
+    const char *dir = getenv("WG_KEEP_JSON");
+    if (!dir || !*dir) return;
+    const char *base = strrchr(wav, '/');
+    base = base ? base + 1 : wav;
+    char path[1600];
+    snprintf(path, sizeof path, "%s/%s.%s.json", dir, base, pass);
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(js ? js : "", f); fclose(f); }
+    snprintf(path, sizeof path, "%s/times.tsv", dir);
+    f = fopen(path, "a");
+    if (f) { fprintf(f, "%s\t%s\t%.2f\t%d\n", base, pass, secs, killed); fclose(f); }
+}
+
+/* gate: the voice detector pass, which only decides whether whisper hears the whole clip */
+static char *transcribe(const char *wav, int vad, int gate)
 {
     char out[1400], txt[1500];
     snprintf(out, sizeof out, "%s/whisper-out-%d", S.dir, (int)getpid());
@@ -338,16 +373,45 @@ static char *transcribe(const char *wav, int vad)
             if (getenv("WG_VAD_PAD")) { argv[a++] = "-vp"; argv[a++] = getenv("WG_VAD_PAD"); }
         }
         if (getenv("WG_PROMPT")) { argv[a++] = "--prompt"; argv[a++] = getenv("WG_PROMPT"); }
+        /* No temperature fallback: when whisper is unsure it decodes again at a higher
+           temperature, and on radio noise that is what runs on into loops ("first off,
+           first off, ..."): one 25 s clip took 265 s on the Pi (2026-12-06). WG_FALLBACK
+           puts it back. */
+        if (!getenv("WG_FALLBACK")) argv[a++] = "-nf";
+        if (getenv("WG_MAX_CONTEXT")) { argv[a++] = "-mc"; argv[a++] = getenv("WG_MAX_CONTEXT"); }
         argv[a++] = "-ojf"; argv[a++] = "-of"; argv[a++] = out; argv[a] = NULL;
         execv(found_bin, (char *const *)argv);
         _exit(127);
     }
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    /* Give up on a clip that takes more than 3x its length (WG_WHISPER_TIMEOUT), at least
+       30 s: whisper in a loop would otherwise hold the transcriber for minutes. */
+    double mult = getenv("WG_WHISPER_TIMEOUT") ? atof(getenv("WG_WHISPER_TIMEOUT")) : 3;
+    double limit = wav_seconds(wav) * mult;
+    if (limit < 30) limit = 30;
+    double t0 = now_s();
+    int st = 0, killed = 0;
+    for (;;) {
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) break;
+        if (w < 0 && errno != EINTR) return NULL;
+        if (mult > 0 && !killed && now_s() - t0 > limit) { kill(pid, SIGKILL); killed = 1; }
+        usleep(100000);
+    }
+    if (killed) {
+        logmsg("whisper gave up on %s after %.0f s", wav, now_s() - t0);
+        keep_json(wav, gate ? "gate" : "full", NULL, now_s() - t0, 1);
+        unlink(txt);
+        return NULL;
+    }
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) return NULL;
     char *js = read_file(txt, NULL);
     unlink(txt);
-    char *t = js ? confident_text(js) : NULL;
+    keep_json(wav, gate ? "gate" : "full", js, now_s() - t0, 0);
+    /* The gate pass only asks whether there are words at all (WG_GATE_CONFIDENCE, 0); the
+       confidence cut (WG_MIN_CONFIDENCE) is for the text that is kept. */
+    double min_p = gate ? (getenv("WG_GATE_CONFIDENCE") ? atof(getenv("WG_GATE_CONFIDENCE")) : 0)
+                        : (getenv("WG_MIN_CONFIDENCE") ? atof(getenv("WG_MIN_CONFIDENCE")) : 0.3);
+    char *t = js ? confident_text(js, min_p) : NULL;
     free(js);
     if (!t) return NULL;
     /* one line, without whisper's sound labels ("(music)", "[BLANK_AUDIO]", "*static*", notes) */
@@ -378,15 +442,18 @@ char *clips_transcribe_file(const char *wav, voice_stats_t *st, double *seconds)
     snprintf(clean, sizeof clean, "%s/whisper-in-%d-%lx.wav", S.dir, (int)getpid(), (unsigned long)pthread_self());
     double t0 = now_s();
     const char *use = voice_prepare(wav, clean, st) == 0 ? clean : wav;
-    /* The voice detector (Silero) decides whether there is speech at all: on hiss alone
-       whisper invents words ("Get out.") and the detector stops that. Whisper then hears
-       the whole recording, because given only the detector's pieces it lost words in
-       noisy speech (research log, 2026-12-03: word error 0.30 against 0.02 at +5 dB).
-       WG_VAD_MODE=filter gives whisper only the pieces; WG_NO_VAD turns the detector off. */
-    const char *mode = getenv("WG_VAD_MODE") ? getenv("WG_VAD_MODE") : "gate";
+    /* The voice detector (Silero) picks out the speech and whisper hears only those pieces,
+       in one pass. On hiss alone whisper invents words ("Get out.") and the detector stops
+       that. On the Pi's 60 real recordings this kept a little more speech than running
+       whisper again on the whole clip (6 of 17 against 5) and took about a quarter less
+       time (transcribe-eval, 2026-12-06). The older test on made-up noisy speech went the
+       other way (word error 0.30 against 0.02 at +5 dB, research log 2026-12-03), so
+       WG_VAD_MODE=gate keeps the two-pass way; WG_NO_VAD turns the detector off. */
+    const char *mode = getenv("WG_VAD_MODE") ? getenv("WG_VAD_MODE") : "filter";
     int vad = found_vad[0] && !getenv("WG_NO_VAD");
-    char *text = transcribe(use, vad);
-    if (text && *text && vad && !strcmp(mode, "gate")) { free(text); text = transcribe(use, 0); }
+    int gate = vad && !strcmp(mode, "gate");
+    char *text = transcribe(use, vad, gate);
+    if (text && *text && gate) { free(text); text = transcribe(use, 0, 0); }
     if (use == clean) unlink(clean);
     if (seconds) *seconds = now_s() - t0;
     return text;
