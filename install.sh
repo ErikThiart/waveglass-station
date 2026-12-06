@@ -4,8 +4,8 @@
 #
 #   ./install.sh                            install or update
 #   ./install.sh --with-transcripts         also build whisper.cpp and fetch a speech model
-#                                           (base.en, 142 MB; tiny.en, 75 MB, on a Raspberry Pi;
-#                                           --with-transcripts=tiny|base|small to choose)
+#                                           (base.en, 142 MB; --with-transcripts=tiny|base|small
+#                                           to choose)
 #   ./install.sh --remove                   stop it and remove it (the history is kept)
 set -e
 cd "$(dirname "$0")"
@@ -30,8 +30,7 @@ for a in "$@"; do
         systemctl --user daemon-reload
         echo "Removed. The history and recordings are still in $DATA."
         exit 0 ;;
-    --with-transcripts)    # tiny.en on a Raspberry Pi (a Pi 4 keeps up with it on 3 cores), base.en elsewhere
-        if grep -qs "Raspberry Pi" /proc/device-tree/model; then TRANSCRIPTS=tiny.en; else TRANSCRIPTS=base.en; fi ;;
+    --with-transcripts) TRANSCRIPTS=base.en ;;
     --with-transcripts=*) TRANSCRIPTS="${a#*=}"; case "$TRANSCRIPTS" in tiny|base|small) TRANSCRIPTS="$TRANSCRIPTS.en";; esac ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "Unknown option: $a"; exit 2 ;;

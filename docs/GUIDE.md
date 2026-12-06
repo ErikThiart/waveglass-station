@@ -36,7 +36,7 @@ cd waveglass-station
 
 `install.sh` builds the station, installs it as a systemd user service that starts at login, and adds Waveglass Station to the applications menu. Run it again after pulling new code. `./install.sh --remove` uninstalls it and keeps the history.
 
-`--with-transcripts` builds whisper.cpp and downloads a speech model: `base.en` (142 MB) on a PC, `tiny.en` (75 MB) on a Raspberry Pi. `--with-transcripts=tiny`, `base` or `small` picks one.
+`--with-transcripts` builds whisper.cpp and downloads the `base.en` speech model (142 MB) and the Silero voice detector. `--with-transcripts=tiny`, `base` or `small` picks another model.
 
 If you ran the earlier Wavedesk Station, the installer replaces it and the history moves over by itself.
 
@@ -53,7 +53,7 @@ The service restarts itself whenever it stops, and logs to the system journal: `
 
 Star a channel (☆ on the Now or Busy times page) and set Settings → Recording to *Starred channels*. When someone talks on it, the scanner stays on the channel and saves the call as a 16 kHz mono WAV file until it has been quiet for two seconds, up to a minute. Then scanning carries on. *Every voice channel* records every call instead.
 
-With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD decides whether a recording has speech in it at all; recordings without any are deleted. The Recordings page plays them, shows the text and searches it.
+With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD decides whether a recording has speech in it at all; recordings without any are deleted. Transcripts are in English. Whisper rates each stretch of text it writes, and a stretch it was less than 50% sure of is left out (`WG_MIN_CONFIDENCE` changes that). The Recordings page plays them, shows the text and searches it.
 
 Recordings are kept within a size limit (500 MB by default, about four hours of speech), oldest removed first, and stop while the disk has less than 300 MB free.
 
