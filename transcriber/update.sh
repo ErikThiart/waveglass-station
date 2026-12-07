@@ -10,6 +10,7 @@
 # it with the same model, port and Station list, and waits for it to answer. If the build
 # fails or the transcriber doesn't stay up, the previous one is put back and that release
 # is skipped from then on. The log is in: journalctl -u waveglass-transcriber-update
+# (or /var/log/waveglass-transcriber-update.log where systemd isn't running)
 set -e
 
 ID=waveglass-transcriber
@@ -50,9 +51,18 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-        systemctl daemon-reload
-        systemctl enable --now "$ID-update.timer" >/dev/null 2>&1
-        echo "It looks for a new release every night (systemctl list-timers $ID-update)."
+        if [ -d /run/systemd/system ]; then
+            rm -f "/etc/cron.d/$ID-update"
+            systemctl daemon-reload
+            systemctl enable --now "$ID-update.timer" >/dev/null 2>&1
+            echo "It looks for a new release every night (systemctl list-timers $ID-update)."
+        else
+            # no systemd running (sysvinit, or a systemctl stand-in): the timer would never fire
+            m=$(awk 'BEGIN { srand(); print int(rand() * 120) }')
+            printf '%s %s * * * root %s >>/var/log/%s-update.log 2>&1\n' \
+                $(( (m + 30) % 60 )) $(( 2 + (m + 30) / 60 )) "$UPDATER" "$ID" > "/etc/cron.d/$ID-update"
+            echo "It looks for a new release every night (cron, /etc/cron.d/$ID-update; log in /var/log/$ID-update.log)."
+        fi
         exit 0 ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "Unknown option: $a"; exit 2 ;;
