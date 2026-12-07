@@ -31,6 +31,24 @@ docker run -d --name waveglass-transcriber --restart unless-stopped \
   -e NAME=my-server -p 8458:8458 -v /var/lib/waveglass-transcriber:/data waveglass-transcriber
 ```
 
+## Updates
+
+The transcriber updates itself. Between 03:30 and 05:30 every night,
+`waveglass-transcriber-update` checks for a new Waveglass release, builds it, and starts it
+with the same model, port and Station list. If it doesn't build, or doesn't answer within
+five minutes and stay up for one more, the previous version goes back and that release is
+skipped. install.sh sets this up (`--no-auto-update` leaves it out). With Docker, set it up
+once from the repository's top folder:
+
+```sh
+sudo sh transcriber/update.sh --install
+```
+
+It rebuilds the image and starts the new container with the old one's volume, network,
+ports, `NAME` and `MODEL`, and keeps the old container until the new one is healthy.
+`sudo waveglass-transcriber-update --check` says whether there is a new release;
+`journalctl -u waveglass-transcriber-update` shows what it did.
+
 ## Let a Station in
 
 ```sh

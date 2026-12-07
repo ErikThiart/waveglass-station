@@ -5,6 +5,7 @@
 #   sudo ./install.sh                        install or update (large-v3-turbo, 1.6 GB)
 #   sudo ./install.sh --model=small          a smaller model for a smaller machine
 #   sudo ./install.sh --port=8458            another port
+#   sudo ./install.sh --no-auto-update       don't update itself every night
 #   sudo ./install.sh --remove               stop it and remove it (keeps /var/lib/waveglass-transcriber)
 #
 # Then let a Station in:   sudo waveglass-transcriber add "Kitchen" --address your-server-name
@@ -20,18 +21,20 @@ UNIT=/etc/systemd/system/$ID.service
 MODEL=large-v3-turbo
 PORT=8458
 WHISPER_TAG=v1.9.6
+AUTO_UPDATE=1
 
 for a in "$@"; do
     case "$a" in
     --remove)
-        systemctl disable --now "$ID" 2>/dev/null || true
-        rm -f "$BIN" "$UNIT"
+        systemctl disable --now "$ID" "$ID-update.timer" 2>/dev/null || true
+        rm -f "$BIN" "$BIN.previous" "$UNIT" "/usr/local/sbin/$ID-update" "/etc/systemd/system/$ID-update.service" "/etc/systemd/system/$ID-update.timer"
         systemctl daemon-reload
         echo "Removed. Its certificate, Station list and models are still in $DATA."
         exit 0 ;;
     --model=*) MODEL="${a#*=}" ;;
     --port=*) PORT="${a#*=}" ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --no-auto-update) AUTO_UPDATE="" ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "Unknown option: $a"; exit 2 ;;
     esac
 done
@@ -52,8 +55,9 @@ fi
 
 mkdir -p "$SRC" "$DATA/models"
 chmod 700 "$DATA"
-if [ ! -f "$SRC/whisper.cpp/include/whisper.h" ]; then
+if [ "$(git -C "$SRC/whisper.cpp" describe --tags 2>/dev/null)" != "$WHISPER_TAG" ]; then
     echo "Fetching whisper.cpp $WHISPER_TAG..."
+    rm -rf "$SRC/whisper.cpp"
     git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp "$SRC/whisper.cpp"
 fi
 CMAKE_EXTRA=""
@@ -99,6 +103,8 @@ systemctl daemon-reload
 systemctl enable --now "$ID" >/dev/null
 sleep 2
 systemctl is-active --quiet "$ID" || { journalctl -u "$ID" -n 20 --no-pager; exit 1; }
+if [ -n "$AUTO_UPDATE" ]; then sh update.sh --install
+else systemctl disable --now "$ID-update.timer" 2>/dev/null || true; fi
 echo
 echo "Waveglass Transcriber is running on port $PORT with $MODEL."
 echo "Let a Station in (use the name or address the Station can reach this computer on):"

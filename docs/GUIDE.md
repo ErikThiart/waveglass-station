@@ -34,7 +34,7 @@ cd waveglass-station
 ./install.sh                    # or ./install.sh --with-transcripts
 ```
 
-`install.sh` builds the station, installs it as a systemd user service that starts at login, and adds Waveglass Station to the applications menu. Run it again after pulling new code. `./install.sh --remove` uninstalls it and keeps the history.
+`install.sh` builds the station, installs it as a systemd user service that starts at login, and adds Waveglass Station to the applications menu. In a git checkout it also sets up the nightly update (below); `./install.sh --no-auto-update` leaves that out. `./install.sh --remove` uninstalls it and keeps the history.
 
 `--with-transcripts` builds whisper.cpp and downloads the `base.en` speech model (142 MB) and the Silero voice detector. `--with-transcripts=tiny`, `base` or `small` picks another model.
 
@@ -48,6 +48,16 @@ If you ran the earlier Wavedesk Station, the installer replaces it and the histo
 - On a Raspberry Pi 4, the USB hub chip sometimes drops off the bus and every port goes dead; the station then says *No receiver* although one is plugged in. [contrib/pi4-usb-watchdog](../contrib/pi4-usb-watchdog/) resets the USB controller when that happens.
 
 The service restarts itself whenever it stops, and logs to the system journal: `journalctl --user -u waveglass-station`.
+
+## Updates
+
+Between 02:30 and 04:30 every night, `waveglass-station-update` asks GitHub for the newest release of Waveglass Station and Waveglass Core. If either checkout is older, it moves it to that release, builds, and restarts the station. It then waits for the dashboard to answer and checks that the station is still running a minute later. If the build fails or the station doesn't stay up, it puts the previous program and checkouts back and skips that release until a newer one comes out. The history and settings are not touched.
+
+- `waveglass-station-update --check` says whether there is a new release, and `waveglass-station-update` installs it now.
+- `journalctl --user -u waveglass-station-update` shows what it did.
+- `systemctl --user disable --now waveglass-station-update.timer` turns it off.
+
+A checkout that is ahead of the newest release (on `main`, say) is left alone until a newer release comes out.
 
 ## Recordings and transcripts
 

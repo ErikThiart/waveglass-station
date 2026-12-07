@@ -16,7 +16,7 @@ On Raspberry Pi OS or Linux (64-bit), as your normal user, with the receiver plu
 curl -fsSL https://erikthiart.com/waveglass/station/get.sh | sh
 ```
 
-The script asks for your password once to install build tools and give your user access to the receiver. It then clones this repository and [Waveglass Core](https://github.com/ErikThiart/waveglass-core) into your home folder, builds them, starts the station as a service, and prints the dashboard's address, such as `http://192.168.1.20:8457/`. Run it again to update.
+The script asks for your password once to install build tools and give your user access to the receiver. It then clones this repository and [Waveglass Core](https://github.com/ErikThiart/waveglass-core) into your home folder, builds them, starts the station as a service, and prints the dashboard's address, such as `http://192.168.1.20:8457/`. Every night it checks for a new release, installs it, and goes back to the previous version if the new one doesn't come up.
 
 To transcribe recordings as well, add `--with-transcripts`. This builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and downloads a speech model (142 MB), which takes a few minutes:
 
