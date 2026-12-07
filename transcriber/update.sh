@@ -134,7 +134,11 @@ host
     case "$POLICY" in ""|no) POLICY=unless-stopped ;; esac
     running() { [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$ID" 2>/dev/null)" = "true 0" ]; }
 
-    docker build -q -f "$SRC/transcriber/Dockerfile" -t "$ID:$TAG" "$SRC" >/dev/null ||
+    # a container on the host network usually means Docker's own network has no way out
+    # (a firewall that drops Docker's rules), so the build needs the host network too
+    NET=default
+    [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$ID")" = host ] && NET=host
+    docker build -q --network "$NET" -f "$SRC/transcriber/Dockerfile" -t "$ID:$TAG" "$SRC" >/dev/null ||
         skip "$TAG didn't build."
     docker rm -f "$ID-previous" >/dev/null 2>&1 || true
     docker rename "$ID" "$ID-previous"
