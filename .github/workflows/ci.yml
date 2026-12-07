@@ -30,3 +30,20 @@ jobs:
         run: make CORE=core CFLAGS="-O2 -g -Werror"
       - name: Simulator smoke test (scanner, recording, aircraft, API, exports)
         run: make test CORE=core
+      - name: Your own transcriber (connect code, sending recordings, the Mac app's transcripts API)
+        run: tests/transcriber.sh build/waveglass-station
+
+  transcriber:
+    name: Waveglass Transcriber (Linux x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake libssl-dev
+      - name: whisper.cpp
+        run: git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp transcriber/whisper.cpp
+      - name: Build (warnings are errors)
+        run: make -C transcriber CFLAGS="-O2 -g -Werror"
+      - name: Add a Station and print its code
+        run: |
+          WGT_DIR=$RUNNER_TEMP/wgt transcriber/build/waveglass-transcriber add "CI" --address 127.0.0.1 | grep -E '^  https://127.0.0.1:8458#[0-9a-f]{64}\.[0-9a-f]{64}$'

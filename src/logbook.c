@@ -558,6 +558,10 @@ void settings_save(void)
               s->light ? "true" : "false", s->record, s->clips_mb, s->transcribe ? "true" : "false");
     sb_puts(&b, ",\n  \"whisper\": "); sb_jstr(&b, s->whisper);
     sb_puts(&b, ",\n  \"whisperModel\": "); sb_jstr(&b, s->whisper_model);
+    sb_puts(&b, ",\n  \"transcriberUrl\": "); sb_jstr(&b, s->ts_url);
+    sb_puts(&b, ",\n  \"transcriberToken\": "); sb_jstr(&b, s->ts_token);
+    sb_puts(&b, ",\n  \"transcriberPin\": "); sb_jstr(&b, s->ts_pin);
+    sb_puts(&b, ",\n  \"transcriberLanguage\": "); sb_jstr(&b, s->ts_lang);
     sb_puts(&b, ",\n  \"telegramToken\": "); sb_jstr(&b, s->tg_token);
     sb_puts(&b, ",\n  \"telegramChat\": "); sb_jstr(&b, s->tg_chat);
     sb_puts(&b, ",\n  \"ntfyUrl\": "); sb_jstr(&b, s->ntfy_url);
@@ -640,6 +644,7 @@ static void load_settings(void)
     s->record = 1;
     s->clips_mb = 500;
     s->transcribe = 1;
+    snprintf(s->ts_lang, sizeof s->ts_lang, "en");
     s->alert_starred = 1;
     snprintf(s->share_url, sizeof s->share_url, "https://erikthiart.com/waveglass/atlas/contribute.php");
     s->share = 1;                   /* on by default, shown in the first-run setup with an off switch;
@@ -674,6 +679,10 @@ static void load_settings(void)
         s->transcribe = (int)json_num(j, "transcribe", s->transcribe);
         if ((v = json_str(j, "whisper"))) snprintf(s->whisper, sizeof s->whisper, "%s", v);
         if ((v = json_str(j, "whisperModel"))) snprintf(s->whisper_model, sizeof s->whisper_model, "%s", v);
+        if ((v = json_str(j, "transcriberUrl"))) snprintf(s->ts_url, sizeof s->ts_url, "%s", v);
+        if ((v = json_str(j, "transcriberToken"))) snprintf(s->ts_token, sizeof s->ts_token, "%s", v);
+        if ((v = json_str(j, "transcriberPin"))) snprintf(s->ts_pin, sizeof s->ts_pin, "%s", v);
+        if ((v = json_str(j, "transcriberLanguage"))) snprintf(s->ts_lang, sizeof s->ts_lang, "%s", v);
         if ((v = json_str(j, "telegramToken"))) snprintf(s->tg_token, sizeof s->tg_token, "%s", v);
         if ((v = json_str(j, "telegramChat"))) snprintf(s->tg_chat, sizeof s->tg_chat, "%s", v);
         if ((v = json_str(j, "ntfyUrl"))) snprintf(s->ntfy_url, sizeof s->ntfy_url, "%s", v);

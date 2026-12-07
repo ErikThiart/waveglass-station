@@ -1,0 +1,4 @@
+build/
+transcriber/build/
+transcriber/whisper.cpp
+.git/

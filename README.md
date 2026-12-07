@@ -43,7 +43,7 @@ Then open `http://localhost:9000/`. The `-d` keeps the simulator's history apart
 
 The station scans FM broadcast, aircraft, marine, PMR446 walkie-talkie, two-way radio, amateur and shortwave bands in a sweep that takes a couple of seconds. Each transmission goes into a log with its time, channel and length, and a week of hourly activity is kept for every channel.
 
-On channels you star it records each call as a WAV file and, with whisper.cpp, transcribes it on the same machine, so you can search what was said. It can send an ntfy or Telegram alert when a starred channel comes on air, a new regular transmitter appears, or a new aircraft is heard.
+On channels you star it records each call as a WAV file and, with whisper.cpp, transcribes it on the same machine, so you can search what was said. A Pi only has room for a small model, so for transcripts you can actually read, run [Waveglass Transcriber](transcriber/) on a server or PC of yours, or let the Waveglass Mac app redo them. It can send an ntfy or Telegram alert when a starred channel comes on air, a new regular transmitter appears, or a new aircraft is heard.
 
 It tells transmitters on the same channel apart by their frequency error and signal strength, reads RDS names from FM stations, and decodes ADS-B on 1090 MHz for one minute in ten. The history exports as CSV, or as a file the Waveglass Mac app can open. A paired Mac can also listen live through the station's receiver.
 
@@ -63,7 +63,7 @@ If both kinds of receiver are plugged in, the station uses the MSi2500. Settings
 
 ## Privacy and security
 
-Everything the station hears stays on the device. The only thing it sends out is the weekly Atlas summary: busy hours per channel and a grid square about 5 km across, never audio, transcripts, names or exact times. [Waveglass Atlas](docs/GUIDE.md#waveglass-atlas) in the guide lists every field, and the dashboard shows the exact file before it goes.
+Everything the station hears stays on the device, unless you set up your own transcriber, which gets the recordings to transcribe and keeps none of them. The only thing it sends out is the weekly Atlas summary: busy hours per channel and a grid square about 5 km across, never audio, transcripts, names or exact times. [Waveglass Atlas](docs/GUIDE.md#waveglass-atlas) in the guide lists every field, and the dashboard shows the exact file before it goes.
 
 The dashboard has no password. Anyone on your network can open it, play recordings and change settings, so keep it off the internet. To reach it from elsewhere, use a private network such as [Tailscale](https://tailscale.com/).
 
@@ -73,6 +73,7 @@ The rules on receiving, recording and sharing radio traffic differ by country. C
 
 - [docs/GUIDE.md](docs/GUIDE.md): recordings, alerts, Atlas, off-grid use, files, exports, command-line options
 - [docs/REMOTE.md](docs/REMOTE.md): the protocol the Mac app uses to pair and listen
+- [transcriber/](transcriber/): Waveglass Transcriber, large-model transcripts on a computer of yours
 - [Research log](https://github.com/ErikThiart/waveglass-core/blob/main/docs/research/log.md): how the recording and transcription chain was measured and tuned
 
 ## Related projects

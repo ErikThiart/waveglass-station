@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include "station.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -27,6 +28,7 @@
 static pthread_t worker;
 static char wstatus[200] = "Looking for whisper.cpp";
 static char found_bin[1300], found_model[1300], found_vad[1300];
+static char ts_stat[240];          /* your own transcription server: how it is going */
 
 const char *whisper_status(void) { return wstatus; }
 
@@ -67,6 +69,7 @@ static void save_index(void)
         sb_puts(&b, ",\"mode\":"); sb_jstr(&b, mode_name(c->mode));
         sb_printf(&b, ",\"snr\":%.0f,\"state\":%d", c->snr, c->state);
         if (c->text) { sb_puts(&b, ",\"text\":"); sb_jstr(&b, c->text); }
+        if (c->by[0]) { sb_puts(&b, ",\"by\":"); sb_jstr(&b, c->by); }
         sb_puts(&b, i + 1 < S.nclips ? "},\n" : "}\n");
     }
     sb_puts(&b, "]\n");
@@ -153,7 +156,7 @@ static int contains_ci(const char *hay, const char *needle)
 
 void clips_json(sbuf *b, const char *q, int limit)
 {
-    sb_printf(b, "{\"transcriber\":"); sb_jstr(b, wstatus);
+    sb_printf(b, "{\"transcriber\":"); sb_jstr(b, S.set.ts_url[0] ? (ts_stat[0] ? ts_stat : "Your own transcriber") : wstatus);
     sb_printf(b, ",\"record\":%d,\"count\":%d,\"clips\":[", S.set.record, S.nclips);
     int n = 0;
     for (int i = S.nclips - 1; i >= 0 && n < limit; i--) {
@@ -172,6 +175,7 @@ void clips_json(sbuf *b, const char *q, int limit)
         sb_puts(b, ",\"bandName\":"); sb_jstr(b, bd ? bd->name : c->band);
         sb_puts(b, ",\"mode\":"); sb_jstr(b, mode_friendly(c->mode));
         sb_printf(b, ",\"state\":%d,\"text\":", c->state); sb_jstr(b, c->text ? c->text : "");
+        sb_puts(b, ",\"by\":"); sb_jstr(b, c->by);
         sb_puts(b, "},");
         n++;
     }
@@ -470,6 +474,199 @@ char *clips_transcribe_file(const char *wav, voice_stats_t *st, double *seconds)
     return text;
 }
 
+/* ---- your own transcription server (Waveglass Transcriber) ----
+ * Set from its connect code on the dashboard. The station sends each new recording to it
+ * and keeps the text it sends back, so the Pi spends no time on whisper. The station's own
+ * whisper is the fallback: when the server hasn't answered for 30 minutes, the station
+ * writes transcripts itself until it is back. With nothing new to send, the server redoes
+ * the recordings the station transcribed itself, newest first. */
+
+#define TS_FALLBACK_AFTER 1800
+
+static double ts_retry_at, ts_down_since, ts_wait = 60;
+
+const char *transcriber_status(void) { return ts_stat; }
+
+/* text written by this station's own whisper (or by nobody yet) */
+static int local_text(const clip_t *c)
+{
+    return (!c->by[0] || strstr(c->by, " on this Station")) && !strstr(c->by, "refused");
+}
+
+static void hex_to_b64(const char *hex, char *out, size_t n)
+{
+    static const char a[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char raw[32];
+    size_t k = 0;
+    for (; k < 32 && isxdigit((unsigned char)hex[2 * k]) && isxdigit((unsigned char)hex[2 * k + 1]); k++) {
+        unsigned v = 0;
+        sscanf(hex + 2 * k, "%2x", &v);
+        raw[k] = (unsigned char)v;
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < k && o + 5 < n; i += 3) {
+        unsigned v = (unsigned)raw[i] << 16 | (i + 1 < k ? (unsigned)raw[i + 1] << 8 : 0) | (i + 2 < k ? raw[i + 2] : 0);
+        out[o++] = a[v >> 18 & 63];
+        out[o++] = a[v >> 12 & 63];
+        out[o++] = i + 1 < k ? a[v >> 6 & 63] : '=';
+        out[o++] = i + 2 < k ? a[v & 63] : '=';
+    }
+    out[o] = 0;
+}
+
+/* POST a recording to /v1/transcribe, or with wav NULL GET /v1/status. Returns the HTTP
+   status (0 = no answer); the reply's body goes to out. */
+static int ts_request(const settings_t *s, const char *wav, char *out, size_t n)
+{
+    char url[300], auth[120], lang[40], pin[120], file[1500];
+    snprintf(url, sizeof url, "%s/v1/%s", s->ts_url, wav ? "transcribe" : "status");
+    snprintf(auth, sizeof auth, "Authorization: Bearer %s", s->ts_token);
+    snprintf(lang, sizeof lang, "X-Language: %s", s->ts_lang[0] ? s->ts_lang : "en");
+    snprintf(file, sizeof file, "@%s", wav ? wav : "");
+    char *argv[32];
+    int a = 0;
+    argv[a++] = "curl"; argv[a++] = "-s"; argv[a++] = "-m"; argv[a++] = wav ? "300" : "15";
+    argv[a++] = "--connect-timeout"; argv[a++] = "10"; argv[a++] = "-w"; argv[a++] = "\n%{http_code}";
+    argv[a++] = "-H"; argv[a++] = auth;
+    if (s->ts_pin[0]) {
+        /* the transcriber made its own certificate: no authority vouches for it, the key
+           remembered from the connect code does (like SSH) */
+        char b64[64];
+        hex_to_b64(s->ts_pin, b64, sizeof b64);
+        snprintf(pin, sizeof pin, "sha256//%s", b64);
+        argv[a++] = "-k"; argv[a++] = "--pinnedpubkey"; argv[a++] = pin;
+    }
+    if (wav) {
+        argv[a++] = "-H"; argv[a++] = lang; argv[a++] = "-H"; argv[a++] = "Content-Type: audio/wav";
+        argv[a++] = "--data-binary"; argv[a++] = file;
+    }
+    argv[a++] = url; argv[a] = NULL;
+    out[0] = 0;
+    int code = run_curl(argv, out, n);
+    char *nl = strrchr(out, '\n');
+    if (nl) *nl = 0;
+    return code;
+}
+
+static void ts_away(int code, double now)
+{
+    if (!ts_down_since) ts_down_since = now;
+    ts_retry_at = now + ts_wait;
+    ts_wait = ts_wait * 2 > 600 ? 600 : ts_wait * 2;
+    if (code == 401)
+        snprintf(ts_stat, sizeof ts_stat, "Your transcriber doesn't know this Station any more. Add the Station on it again and paste the new connect code.");
+    else if (now - ts_down_since > TS_FALLBACK_AFTER)
+        snprintf(ts_stat, sizeof ts_stat, "Your transcriber hasn't answered for %.0f minutes, so this Station writes transcripts itself until it is back.", (now - ts_down_since) / 60);
+    else if (code)
+        snprintf(ts_stat, sizeof ts_stat, "Your transcriber answered with an error (%d). Trying again in a minute or two.", code);
+    else
+        snprintf(ts_stat, sizeof ts_stat, "Your transcriber doesn't answer. Recordings wait for it; after 30 minutes this Station writes transcripts itself.");
+}
+
+/* 1: the server answered and its text is kept; 0: the server is away; 2: it refused this file */
+static int ts_transcribe(const settings_t *set, const char *file, const char *path)
+{
+    static char out[32768];
+    double now = now_s();
+    int code = ts_request(set, path, out, sizeof out);
+    if (code == 200) {
+        jval *j = json_parse(out);
+        const char *text = json_str(j, "text"), *model = json_str(j, "model"), *host = json_str(j, "server");
+        if (text) {
+            char by[80];
+            snprintf(by, sizeof by, "%s on %s", model && *model ? model : "your server", host && *host ? host : "your server");
+            pthread_mutex_lock(&S.lock);
+            clips_set_text(file, text, by);
+            pthread_mutex_unlock(&S.lock);
+            time_t t = (time_t)now;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            char hm[8];
+            strftime(hm, sizeof hm, "%H:%M", &tm);
+            snprintf(ts_stat, sizeof ts_stat, "Transcribing with %s. Last answer at %s.", by, hm);
+            ts_down_since = 0; ts_wait = 60; ts_retry_at = 0;
+            json_free(j);
+            return 1;
+        }
+        json_free(j);
+        code = 502;
+    }
+    if (code == 400 || code == 413 || code == 415) {
+        logmsg("transcriber refused %s (%d): %s", file, code, out);
+        return 2;
+    }
+    if (!ts_down_since || now - ts_down_since < 5) logmsg("transcriber away (%d): %.120s", code, out);
+    ts_away(code, now);
+    return 0;
+}
+
+int transcriber_test(char *msg, size_t n)
+{
+    pthread_mutex_lock(&S.lock);
+    settings_t s = S.set;
+    pthread_mutex_unlock(&S.lock);
+    if (!s.ts_url[0]) { snprintf(msg, n, "Paste the transcriber's connect code first."); return -1; }
+    static char out[8192];
+    int code = ts_request(&s, NULL, out, sizeof out);
+    jval *j = code == 200 ? json_parse(out) : NULL;
+    const char *model = json_str(j, "model"), *host = json_str(j, "server");
+    int rc = -1;
+    if (j && model) {
+        snprintf(msg, n, "Connected: %s on %s. New recordings go there now.", model, host ? host : "your server");
+        ts_down_since = 0; ts_wait = 60; ts_retry_at = 0;
+        rc = 0;
+    } else if (code == 401) snprintf(msg, n, "The transcriber doesn't know this Station's token. Add the Station on it again and paste the new code.");
+    else if (code) snprintf(msg, n, "The transcriber answered with an error (%d).", code);
+    else snprintf(msg, n, "No answer from %s. Check that the transcriber is running and that its port is open to this Station.", s.ts_url);
+    json_free(j);
+    return rc;
+}
+
+int clips_set_text(const char *name, const char *text, const char *by)
+{
+    /* whisper's markers for no speech */
+    int none = !text || !*text || strstr(text, "[BLANK_AUDIO]") || !strcmp(text, "[ Silence ]") || !strcmp(text, "(silence)");
+    for (int i = 0; i < S.nclips; i++) {
+        clip_t *c = &S.clips[i];
+        if (strcmp(c->file, name)) continue;
+        if (none && c->state == 0) {
+            /* a new recording with no speech in it: hiss, a carrier or data. Not worth keeping. */
+            logmsg("recording %s had no speech; removed", name);
+            remove_at(i);
+        } else {
+            /* one that had text already keeps its recording: the person may have listened to it */
+            free(c->text);
+            c->text = strdup(none ? "" : text);
+            c->state = 1;
+            snprintf(c->by, sizeof c->by, "%s", by ? by : "");
+        }
+        save_index();
+        return 0;
+    }
+    return -1;
+}
+
+void clips_todo_json(sbuf *b, int limit)
+{
+    sb_puts(b, "{\"clips\":[");
+    int n = 0;
+    for (int i = S.nclips - 1; i >= 0 && n < limit; i--) {
+        clip_t *c = &S.clips[i];
+        if (c->state != 0 && !local_text(c)) continue;
+        sb_puts(b, "{\"file\":"); sb_jstr(b, c->file);
+        sb_puts(b, ",\"start\":"); sb_jnum(b, c->start);
+        sb_puts(b, ",\"duration\":"); sb_jnum(b, round(c->dur * 10) / 10);
+        sb_puts(b, ",\"freq\":"); sb_jnum(b, c->freq);
+        sb_puts(b, ",\"band\":"); sb_jstr(b, c->band);
+        sb_printf(b, ",\"state\":%d,\"text\":", c->state); sb_jstr(b, c->text ? c->text : "");
+        sb_puts(b, ",\"by\":"); sb_jstr(b, c->by);
+        sb_puts(b, "},");
+        n++;
+    }
+    sb_trim_comma(b);
+    sb_puts(b, "]}");
+}
+
 static void *worker_main(void *arg)
 {
     (void)arg;
@@ -477,34 +674,60 @@ static void *worker_main(void *arg)
     for (;;) {
         sleep(2);
         if (++idle % 30 == 1) { pthread_mutex_lock(&S.lock); find_whisper(); pthread_mutex_unlock(&S.lock); }
-        if (!S.set.transcribe || !found_bin[0] || !found_model[0]) continue;
-        char file[96] = "", path[1400];
         pthread_mutex_lock(&S.lock);
-        for (int i = S.nclips - 1; i >= 0; i--)          /* newest first: that is what people look at */
-            if (S.clips[i].state == 0) { snprintf(file, sizeof file, "%s", S.clips[i].file); clip_file(&S.clips[i], path, sizeof path); break; }
+        settings_t set = S.set;
+        pthread_mutex_unlock(&S.lock);
+        if (!set.transcribe) continue;
+        double now = now_s();
+        int server = set.ts_url[0] && set.ts_token[0];
+        if (!server) { ts_stat[0] = 0; ts_down_since = 0; ts_retry_at = 0; ts_wait = 60; }
+        int server_due = server && now >= ts_retry_at;
+        int local_ok = found_bin[0] && found_model[0] && (!server || (ts_down_since && now - ts_down_since > TS_FALLBACK_AFTER));
+
+        /* newest first: that is what people look at */
+        char file[96] = "", path[1400];
+        int fresh = 0;
+        pthread_mutex_lock(&S.lock);
+        for (int i = S.nclips - 1; i >= 0 && !file[0]; i--)
+            if (S.clips[i].state == 0) { snprintf(file, sizeof file, "%s", S.clips[i].file); clip_file(&S.clips[i], path, sizeof path); fresh = 1; }
+        for (int i = S.nclips - 1; i >= 0 && !file[0] && server_due; i--)
+            if (local_text(&S.clips[i])) { snprintf(file, sizeof file, "%s", S.clips[i].file); clip_file(&S.clips[i], path, sizeof path); }
         pthread_mutex_unlock(&S.lock);
         if (!file[0]) continue;
+
+        if (server_due) {
+            int r = ts_transcribe(&set, file, path);
+            if (r == 1) continue;
+            if (r == 2) {
+                /* the server can't read this one: don't send it again */
+                pthread_mutex_lock(&S.lock);
+                for (int i = 0; i < S.nclips; i++)
+                    if (!strcmp(S.clips[i].file, file)) {
+                        clip_t *c = &S.clips[i];
+                        if (!fresh || !local_ok) {
+                            if (fresh) c->state = 2;
+                            snprintf(c->by, sizeof c->by, "refused by your transcriber");
+                            save_index();
+                        }
+                        break;
+                    }
+                pthread_mutex_unlock(&S.lock);
+            }
+        }
+        if (!fresh || !local_ok) continue;
+
         voice_stats_t vs;
         char *text = clips_transcribe_file(path, &vs, NULL);
-        /* whisper's markers for no speech */
-        if (text && (!*text || strstr(text, "[BLANK_AUDIO]") || !strcmp(text, "[ Silence ]") || !strcmp(text, "(silence)"))) {
-            free(text); text = strdup("");
-        }
+        char by[80];
+        const char *m = strrchr(found_model, '/');
+        m = m ? m + 1 : found_model;
+        if (!strncmp(m, "ggml-", 5)) m += 5;
+        snprintf(by, sizeof by, "%.*s on this Station", (int)(strstr(m, ".bin") ? strstr(m, ".bin") - m : (long)strlen(m)), m);
         pthread_mutex_lock(&S.lock);
-        for (int i = 0; i < S.nclips; i++)
-            if (!strcmp(S.clips[i].file, file) && text && !*text) {
-                /* no speech in it: hiss, a carrier or data. Not worth keeping. */
-                logmsg("recording %s had no speech; removed", file);
-                remove_at(i);
-                break;
-            } else if (!strcmp(S.clips[i].file, file)) {
-                free(S.clips[i].text);
-                S.clips[i].text = text;
-                S.clips[i].state = text ? 1 : 2;
-                text = NULL;
-                break;
-            }
-        save_index();
+        if (text) clips_set_text(file, text, by);
+        else
+            for (int i = 0; i < S.nclips; i++)
+                if (!strcmp(S.clips[i].file, file)) { S.clips[i].state = 2; snprintf(S.clips[i].by, sizeof S.clips[i].by, "%s", by); save_index(); break; }
         pthread_mutex_unlock(&S.lock);
         free(text);
     }
@@ -526,6 +749,7 @@ void clips_init(void)
         c->state = (int)json_num(e, "state", 0);
         const char *t = json_str(e, "text");
         if (t) c->text = strdup(t);
+        if ((t = json_str(e, "by"))) snprintf(c->by, sizeof c->by, "%s", t);
     }
     json_free(j);
     find_whisper();

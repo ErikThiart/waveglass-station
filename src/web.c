@@ -380,6 +380,9 @@ static void api_settings(sbuf *b)
     sb_printf(b, "],\"light\":%s,\"record\":%d,\"clipsMB\":%d,\"transcribe\":%s,\"transcriber\":",
               s->light ? "true" : "false", s->record, s->clips_mb, s->transcribe ? "true" : "false");
     sb_jstr(b, whisper_status());
+    sb_puts(b, ",\"transcriberUrl\":"); sb_jstr(b, s->ts_token[0] ? s->ts_url : "");
+    sb_puts(b, ",\"transcriberLanguage\":"); sb_jstr(b, s->ts_lang[0] ? s->ts_lang : "en");
+    sb_puts(b, ",\"transcriberStatus\":"); sb_jstr(b, transcriber_status());
     sb_puts(b, ",\"telegramToken\":"); sb_jstr(b, s->tg_token[0] ? "set" : "");
     sb_puts(b, ",\"telegramChat\":"); sb_jstr(b, s->tg_chat);
     sb_puts(b, ",\"ntfyUrl\":"); sb_jstr(b, s->ntfy_url);
@@ -404,6 +407,53 @@ static int valid_grid(const char *g)
     if (n >= 6 && (g[4] < 'a' || g[4] > 'x' || g[5] < 'a' || g[5] > 'x')) return 0;
     if (n == 8 && (g[6] < '0' || g[6] > '9' || g[7] < '0' || g[7] > '9')) return 0;
     return 1;
+}
+
+/* Plain http only to a server on this network or a private one (Tailscale and the like):
+   over the internet the token and the recordings would travel in the clear. */
+static int private_host(const char *url)
+{
+    const char *h = strstr(url, "://");
+    h = h ? h + 3 : url;
+    char host[200];
+    size_t n = strcspn(h, ":/");
+    snprintf(host, sizeof host, "%.*s", (int)(n < sizeof host ? n : sizeof host - 1), h);
+    unsigned a = 0, b = 0;
+    if (sscanf(host, "%u.%u.", &a, &b) == 2 && strspn(host, "0123456789.") == strlen(host))
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b < 32) || (a == 100 && b >= 64 && b < 128) || (a == 169 && b == 254);
+    size_t l = strlen(host);
+    return !strcmp(host, "localhost") || (l > 6 && !strcmp(host + l - 6, ".local")) || (l > 7 && !strcmp(host + l - 7, ".ts.net"));
+}
+
+static int hex64(const char *p)
+{
+    for (int i = 0; i < 64; i++) if (!isxdigit((unsigned char)p[i])) return 0;
+    return 1;
+}
+
+/* The transcriber's connect code: https://host:port#<token>.<key fingerprint>, each 64 hex
+   characters (the fingerprint is left out when the server has a normal certificate). */
+static const char *set_transcriber(settings_t *s, const char *code)
+{
+    char c[400];
+    size_t n = 0;
+    for (const char *p = code; *p && n + 1 < sizeof c; p++) if (!isspace((unsigned char)*p)) c[n++] = *p;
+    c[n] = 0;
+    if (!n) { s->ts_url[0] = s->ts_token[0] = s->ts_pin[0] = 0; return NULL; }
+    char *h = strchr(c, '#');
+    if ((strncmp(c, "https://", 8) && strncmp(c, "http://", 7)) || !h || strlen(h + 1) < 64 || !hex64(h + 1)
+        || (h[65] && (h[65] != '.' || strlen(h + 66) != 64 || !hex64(h + 66))))
+        return "That isn't a connect code. It looks like https://your-server:8458#… and the transcriber prints it when you add a Station.";
+    *h = 0;
+    size_t ul = strlen(c);
+    while (ul && c[ul - 1] == '/') c[--ul] = 0;
+    if (ul >= sizeof s->ts_url) return "That server address is too long.";
+    if (!strncmp(c, "http://", 7) && !private_host(c))
+        return "Plain http is only allowed to a server on your own network or Tailscale. Use the https code the transcriber prints.";
+    snprintf(s->ts_url, sizeof s->ts_url, "%s", c);
+    snprintf(s->ts_token, sizeof s->ts_token, "%.64s", h + 1);
+    snprintf(s->ts_pin, sizeof s->ts_pin, "%s", h[65] == '.' ? h + 66 : "");
+    return NULL;
 }
 
 static const char *post_settings(const char *body)
@@ -446,6 +496,11 @@ static const char *post_settings(const char *body)
     s.record = (int)fmax(0, fmin(2, json_num(j, "record", s.record)));
     s.clips_mb = (int)fmax(20, fmin(100000, json_num(j, "clipsMB", s.clips_mb)));
     s.transcribe = json_num(j, "transcribe", s.transcribe) != 0;
+    if ((v = json_str(j, "transcriberCode"))) { const char *e = set_transcriber(&s, v); if (e) err = e; }
+    if ((v = json_str(j, "transcriberLanguage"))) {
+        if (strcmp(v, "en") && strcmp(v, "af") && strcmp(v, "auto")) err = "Pick English, Afrikaans or automatic.";
+        else snprintf(s.ts_lang, sizeof s.ts_lang, "%s", v);
+    }
     if ((v = json_str(j, "telegramToken")) && strcmp(v, "set")) {
         for (const char *c = v; *c; c++) if (!(isalnum((unsigned char)*c) || *c == ':' || *c == '_' || *c == '-')) { err = "That Telegram token has characters a token never has."; break; }
         if (!err) snprintf(s.tg_token, sizeof s.tg_token, "%s", v);
@@ -681,6 +736,15 @@ static void *conn_main(void *arg)
         else if (!strcmp(path, "/api/transmitter")) err = post_transmitter(body);
         else if (!strcmp(path, "/api/channel")) err = post_channel(body);
         else if (!strcmp(path, "/api/clip-delete")) err = post_clip_delete(body);
+        else if (!strcmp(path, "/api/transcriber-test")) {
+            static char e[300];
+            int rc = transcriber_test(e, sizeof e);
+            sbuf b; sb_init(&b);
+            sb_puts(&b, rc ? "{\"error\":" : "{\"ok\":true,\"message\":"); sb_jstr(&b, e); sb_puts(&b, "}");
+            if (rc) respond(fd, 400, "application/json", b.s, b.len, NULL); else respond_json(fd, &b);
+            sb_free(&b);
+            goto out;
+        }
         else if (!strcmp(path, "/api/alert-test")) { static char e[200]; err = notify_test(e, sizeof e) ? e : NULL; }
         else if (!strcmp(path, "/api/atlas-send")) { atlas_upload_now(); err = NULL; }
         sbuf b; sb_init(&b);

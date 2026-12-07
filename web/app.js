@@ -257,7 +257,7 @@ function renderClips() {
       : c.text ? '“' + hl(c.text) + '”' : '<span class="faint">No speech heard</span>';
     return `<div class="row clip">${icon(c.band)}
       <div class="main"><div class="t1"><span class="freq">${mhz(c.freq)}</span> · ${esc(c.bandName)} <span class="faint">· ${clock(c.start)} · ${c.duration.toFixed(0)} s</span></div>
-      <div class="t2 said">${text}</div>
+      <div class="t2 said">${text}${c.by && c.state !== 0 ? ` <span class="faint">· ${esc(c.by)}</span>` : ''}</div>
       <audio controls preload="none" src="/clips/${encodeURI(c.file)}"></audio></div>
       <div class="side"><a class="link" href="/clips/${encodeURI(c.file)}" download>Save</a><br><button class="link" data-del="${esc(c.file)}">Delete</button></div>
     </div>`;
@@ -564,6 +564,12 @@ function renderSettings() {
   $('#s-clipsmb').value = String(settings.clipsMB);
   if (!$('#s-clipsmb').value) { $('#s-clipsmb').insertAdjacentHTML('beforeend', `<option value="${settings.clipsMB}">${settings.clipsMB} MB</option>`); $('#s-clipsmb').value = String(settings.clipsMB); }
   $('#whisper-state').textContent = settings.transcriber;
+  $('#ts-state').textContent = settings.transcriberUrl
+    ? 'Connected to ' + settings.transcriberUrl + '. ' + (settings.transcriberStatus || 'New recordings go there; this Station takes over if it is away for 30 minutes.')
+    : 'A computer of yours running Waveglass Transcriber writes much better transcripts with a large model. Paste the connect code it prints when you add this Station.';
+  $('#s-tscode').placeholder = settings.transcriberUrl ? 'saved (paste a new code to replace it)' : 'https://your-server:8458#…';
+  $('#ts-remove').hidden = !settings.transcriberUrl;
+  $('#s-tslang').value = settings.transcriberLanguage || 'en';
   if (document.activeElement !== $('#s-ntfy')) $('#s-ntfy').value = settings.ntfyUrl;
   $('#s-tgtoken').placeholder = settings.telegramToken ? 'saved (type to replace)' : '123456:ABC…';
   if (document.activeElement !== $('#s-tgchat')) $('#s-tgchat').value = settings.telegramChat;
@@ -611,6 +617,22 @@ $('#s-light').addEventListener('change', e => saveSettings({ light: e.target.che
 $('#s-record').addEventListener('change', e => saveSettings({ record: +e.target.value }));
 $('#s-transcribe').addEventListener('change', e => saveSettings({ transcribe: e.target.checked }));
 $('#s-clipsmb').addEventListener('change', e => saveSettings({ clipsMB: +e.target.value }));
+$('#s-tslang').addEventListener('change', e => saveSettings({ transcriberLanguage: e.target.value }));
+async function testTranscriber() {
+  $('#ts-msg').textContent = 'Asking the transcriber…';
+  try { const r = await post('/api/transcriber-test', {}); $('#ts-msg').textContent = r.message; }
+  catch (e) { $('#ts-msg').textContent = e.message; }
+}
+$('#ts-save').addEventListener('click', async () => {
+  const code = $('#s-tscode').value.trim();
+  if (!code) { $('#ts-msg').textContent = 'Paste the connect code first.'; return; }
+  if (await saveSettings({ transcriberCode: code }, true)) { $('#s-tscode').value = ''; testTranscriber(); }
+});
+$('#ts-test').addEventListener('click', testTranscriber);
+$('#ts-remove').addEventListener('click', async () => {
+  if (!confirm('Stop sending recordings to your transcriber? This Station goes back to writing transcripts itself.')) return;
+  if (await saveSettings({ transcriberCode: '' }, true)) $('#ts-msg').textContent = 'Removed.';
+});
 ['#s-al-star', '#s-al-xmtr', '#s-al-air'].forEach((id, i) => $(id).addEventListener('change', e =>
   saveSettings({ [['alertStarred', 'alertNewTransmitter', 'alertAircraft'][i]]: e.target.checked })));
 function alertFields() {

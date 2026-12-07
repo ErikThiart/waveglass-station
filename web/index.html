@@ -191,6 +191,11 @@
       <div class="item"><div class="lbl"><b>Record calls on</b><small>Star a channel on the Now or Busy times page to record it. The scanner stays on a channel while someone talks.</small></div>
         <div class="ctl"><select id="s-record"><option value="0">Nothing</option><option value="1">Starred channels</option><option value="2">Every voice channel</option></select></div></div>
       <label class="item"><div class="lbl"><b>Transcripts</b><small id="whisper-state"></small></div><div class="ctl"><input type="checkbox" id="s-transcribe" class="switch"></div></label>
+      <div class="item"><div class="lbl"><b>Your own transcriber</b><small id="ts-state">A computer of yours running Waveglass Transcriber writes much better transcripts with a large model. Paste the connect code it prints when you add this Station.</small></div>
+        <div class="ctl"><input type="text" id="s-tscode" placeholder="https://your-server:8458#…" autocomplete="off" spellcheck="false"></div></div>
+      <div class="item"><div class="lbl"><b>Language on the air</b><small>For your own transcriber. Automatic works out each call's language, which suits Afrikaans and English on the same channel.</small></div>
+        <div class="ctl"><select id="s-tslang"><option value="en">English</option><option value="af">Afrikaans</option><option value="auto">Automatic</option></select></div></div>
+      <div class="item"><div class="lbl"><small id="ts-msg"></small></div><div class="ctl wrap"><button class="btn small ghost" id="ts-remove" type="button">Remove</button><button class="btn small ghost" id="ts-test" type="button">Test</button><button class="btn small" id="ts-save" type="button">Save</button></div></div>
       <div class="item"><div class="lbl"><b>Space for recordings</b><small>When it is full, the oldest go first.</small></div>
         <div class="ctl"><select id="s-clipsmb"><option value="100">100 MB</option><option value="500">500 MB</option><option value="2000">2 GB</option><option value="10000">10 GB</option></select></div></div>
     </div>

@@ -168,6 +168,7 @@ typedef struct {
     float  snr;
     int    state;               /* 0 waiting to be transcribed, 1 done, 2 no transcript */
     char  *text;
+    char   by[80];              /* who wrote the text: "base.en on this Station", "large-v3-turbo on datasaver" */
 } clip_t;
 
 /* Settings, changed from the dashboard. */
@@ -191,6 +192,11 @@ typedef struct {
     int    transcribe;
     char   whisper[512];        /* whisper.cpp program and model (found automatically if empty) */
     char   whisper_model[512];
+    /* your own transcription server (Waveglass Transcriber), from its connect code */
+    char   ts_url[200];         /* https://host:8458 */
+    char   ts_token[72];        /* 64 hex characters */
+    char   ts_pin[72];          /* sha256 of its public key, 64 hex characters ("" = a normal certificate) */
+    char   ts_lang[8];          /* "en", "af" or "auto" */
     /* alerts */
     char   tg_token[128], tg_chat[48];
     char   ntfy_url[200];
@@ -295,6 +301,10 @@ void   clips_add(const char *name, double start, double dur, double freq, const 
 void   clips_json(sbuf *b, const char *query, int limit);       /* caller holds the lock */
 int    clips_delete(const char *name);
 const char *whisper_status(void);
+const char *transcriber_status(void);          /* your own transcription server, "" if none */
+int    transcriber_test(char *msg, size_t n);  /* 0 if it answered; msg says what happened */
+void   clips_todo_json(sbuf *b, int limit);    /* caller holds the lock: clips a bigger model could redo */
+int    clips_set_text(const char *name, const char *text, const char *by);  /* caller holds the lock */
 
 /* voice.c: a clean copy of a recording for the transcriber */
 typedef struct { int bandlimited, rnnoise, agc; float rn_vad_mean, rn_speech, gain_db; } voice_stats_t;
@@ -308,6 +318,7 @@ void   notify_start(void);
 void   notify_send(const char *title, const char *body);   /* queues; returns at once */
 int    notify_test(char *err, size_t n);
 void   atlas_upload_now(void);
+int    run_curl(char *const argv[], char *out, size_t outlen);   /* HTTP status, 0 if curl couldn't run */
 
 /* remote.c: pairing, mDNS and remote listening for the Waveglass Mac app */
 enum { REMOTE_STATUS = 1, REMOTE_SPECTRUM = 2, REMOTE_AUDIO = 3, REMOTE_IQ = 4 };

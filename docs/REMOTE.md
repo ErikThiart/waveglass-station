@@ -61,6 +61,8 @@ All endpoints are on the dashboard's port. Requests marked **key** need
 | GET | `/api/remote/stream` | key | the stream (below). Query: `freq`, `mode` (WFM, NFM, AM, USB, LSB), `bw` (Hz, 0 = default), `squelch` (dBFS, -150 = open), `gain` (-1 = automatic, else 0–102), `iq` (`narrow` or `wide`) |
 | POST | `/api/remote/tune` | key | `{freq, mode, bw, squelch, gain}` (any subset); applies to everyone listening |
 | POST | `/api/remote/unpair` | key | forget this app's key |
+| GET | `/api/remote/transcripts/todo` | key | recordings a bigger model could redo, newest first: waiting for a transcript, or transcribed by the station's own whisper. Query: `limit` (default 50, at most 500). `{clips: [{file, start, duration, freq, band, state, text, by}]}`; the audio is at `/clips/<file>` |
+| POST | `/api/remote/transcripts` | key | `{file, text, model}`: replaces the recording's transcript, labelled "`model` on `the app's name`". Empty `text` means nobody spoke: a recording still waiting is removed, one with text keeps its recording |
 | GET | `/api/alerts` | | the last 100 alerts: `{alerts: [{t, title, body}]}`, newest first |
 | POST | `/api/remote/pair-start` | dashboard | show a new pairing code |
 | GET | `/api/remote/clients` | dashboard | the code, paired apps and who is listening |

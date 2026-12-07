@@ -305,7 +305,7 @@ static int send_ok(int fd, const void *p, size_t n)
 
 static void reply(int fd, int code, sbuf *b)
 {
-    const char *msg = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 409 ? "Conflict" : "Bad Request";
+    const char *msg = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 409 ? "Conflict" : code == 404 ? "Not Found" : "Bad Request";
     char head[300];
     int n = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %zu\r\n"
                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n", code, msg, b->len);
@@ -669,6 +669,37 @@ int remote_handle(int fd, const char *method, const char *path, const char *quer
         const char *e = apply_tune(j, "", who);
         json_free(j);
         if (e) reply_error(fd, 400, e); else reply_okjson(fd);
+        return 1;
+    }
+    /* transcripts from the app: it fetches the recordings the station's own whisper wrote
+       (or hasn't got to), transcribes them with a bigger model on the Mac, and sends the
+       text back. The recordings themselves come from /clips/<file>. */
+    if (get && !strcmp(p, "transcripts/todo")) {
+        int limit = (int)qnum(query, "limit", 50);
+        if (limit < 1) limit = 1;
+        if (limit > 500) limit = 500;
+        sbuf b; sb_init(&b);
+        pthread_mutex_lock(&S.lock);
+        clips_todo_json(&b, limit);
+        pthread_mutex_unlock(&S.lock);
+        reply(fd, 200, &b);
+        sb_free(&b);
+        return 1;
+    }
+    if (post && !strcmp(p, "transcripts")) {
+        jval *j = json_parse(body);
+        const char *file = json_str(j, "file"), *text = json_str(j, "text"), *model = json_str(j, "model");
+        if (!file || !text) { json_free(j); reply_error(fd, 400, "Send the recording's file and its text."); return 1; }
+        char by[80], name[64];
+        pthread_mutex_lock(&rlock);
+        snprintf(name, sizeof name, "%s", who < nclients ? clients[who].name : "a Mac");
+        pthread_mutex_unlock(&rlock);
+        snprintf(by, sizeof by, "%s on %s", model && *model ? model : "whisper", name);
+        pthread_mutex_lock(&S.lock);
+        int rc = clips_set_text(file, text, by);
+        pthread_mutex_unlock(&S.lock);
+        json_free(j);
+        if (rc) reply_error(fd, 404, "That recording isn't on the station any more."); else reply_okjson(fd);
         return 1;
     }
     if (post && !strcmp(p, "unpair")) {

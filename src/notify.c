@@ -30,7 +30,7 @@ static pthread_cond_t  qcv = PTHREAD_COND_INITIALIZER;
 static volatile int upload_requested;
 
 /* Run curl with args; returns the HTTP status (0 if it couldn't run). Output to out. */
-static int curl(char *const argv[], char *out, size_t outlen)
+int run_curl(char *const argv[], char *out, size_t outlen)
 {
     int fd[2];
     if (pipe(fd) != 0) return 0;
@@ -75,7 +75,7 @@ static const char *send_now(const char *title, const char *body, const settings_
         snprintf(text, sizeof text, "text=%s\n%s", title, body);
         char *argv[] = { "curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "\n%{http_code}", "--data-urlencode", chat,
                          "--data-urlencode", text, url, NULL };
-        int code = curl(argv, out, sizeof out);
+        int code = run_curl(argv, out, sizeof out);
         if (code != 200) { failed = 1; snprintf(err, sizeof err, "Telegram didn't accept it (HTTP %d). Check the token and chat id.", code); }
     }
     if (s->ntfy_url[0]) {
@@ -84,7 +84,7 @@ static const char *send_now(const char *title, const char *body, const settings_
         snprintf(hdr, sizeof hdr, "Title: %s", title);
         char *argv[] = { "curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "\n%{http_code}", "-H", hdr, "-H", "Tags: radio",
                          "--data-binary", (char *)body, (char *)s->ntfy_url, NULL };
-        int code = curl(argv, out, sizeof out);
+        int code = run_curl(argv, out, sizeof out);
         if (code < 200 || code >= 300) { failed = 1; snprintf(err, sizeof err, "The ntfy server didn't accept it (HTTP %d). Check the address.", code); }
     }
     if (!any) return "No alert service is set up yet.";
@@ -238,7 +238,7 @@ static void atlas_work(int forced)
         char *argv[] = { "curl", "-s", "-m", "30", "--connect-timeout", "10", "-o", "/dev/null", "-w", "\n%{http_code}",
                          "-H", "Content-Type: application/json", "-H", "X-Waveglass-Schema: waveglass.spectrum-summary/1",
                          "--data-binary", data, s.share_url, NULL };
-        int code = curl(argv, out, sizeof out);
+        int code = run_curl(argv, out, sizeof out);
         pthread_mutex_lock(&S.lock);
         if (code >= 200 && code < 300) {
             unlink(path);
