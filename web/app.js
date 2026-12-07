@@ -258,6 +258,7 @@ function renderClips() {
     return `<div class="row clip">${icon(c.band)}
       <div class="main"><div class="t1"><span class="freq">${mhz(c.freq)}</span> · ${esc(c.bandName)} <span class="faint">· ${clock(c.start)} · ${c.duration.toFixed(0)} s</span></div>
       <div class="t2 said">${text}${c.by && c.state !== 0 ? ` <span class="faint">· ${esc(c.by)}</span>` : ''}</div>
+      ${(f => f ? `<div class="t2 flight">✈ ${esc(f.callsign)}${planeLine(f) ? ` · ${planeLine(f)}` : ''}</div>` : '')(callFor(c))}
       <audio controls preload="none" src="/clips/${encodeURI(c.file)}"></audio></div>
       <div class="side"><a class="link" href="/clips/${encodeURI(c.file)}" download>Save</a><br><button class="link" data-del="${esc(c.file)}">Delete</button></div>
     </div>`;
@@ -468,6 +469,76 @@ function renderStations() {
   }).join('');
 }
 
+// ---- aircraft details ----
+// adsbdb.com (free, no key) turns an aircraft's ICAO address into its registration, type and
+// operator, and a callsign into its route and the airline's spoken callsign. Your browser asks it
+// directly, nothing goes through the station, and answers are kept in this browser for 30 days.
+const DB_KEY = 'waveglass.adsbdb', DB_DAYS = 30;
+let adsbdb = {}; try { adsbdb = JSON.parse(localStorage.getItem(DB_KEY) || '{}'); } catch {}
+const dbPending = new Set();
+function dbSave() { try { localStorage.setItem(DB_KEY, JSON.stringify(adsbdb)); } catch {} }
+function dbFresh(k) { const e = adsbdb[k]; return e && Date.now() - e.at < DB_DAYS * 864e5; }
+async function dbGet(k, url, pick) {
+  if (dbFresh(k) || dbPending.has(k) || dbPending.size > 4) return;
+  dbPending.add(k);
+  try {
+    const r = await fetch(url);
+    const j = r.ok ? await r.json() : null;
+    adsbdb[k] = { at: Date.now(), v: j ? pick(j.response) : null };
+    dbSave();
+    render();
+  } catch { /* offline: try again later */ } finally { dbPending.delete(k); }
+}
+function planeInfo(p) {
+  const k = 'a:' + p.icao + ':' + (p.callsign || '');
+  dbGet(k, `https://api.adsbdb.com/v0/aircraft/${p.icao}` + (p.callsign ? `?callsign=${encodeURIComponent(p.callsign)}` : ''), r => {
+    const a = r.aircraft || {}, f = r.flightroute || null, place = x => x ? (x.municipality || x.name) : null;
+    return { reg: a.registration, type: [a.manufacturer, a.type].filter(Boolean).join(' '), owner: a.registered_owner, thumb: a.url_photo_thumbnail,
+             from: f && place(f.origin), to: f && place(f.destination), airline: f?.airline?.name, said: f?.airline?.callsign };
+  });
+  return adsbdb[k]?.v || null;
+}
+// how an airline's flights say their callsign on the radio: SAA301 is "Springbok 301"
+function spoken(icao3) {
+  const k = 'l:' + icao3;
+  dbGet(k, `https://api.adsbdb.com/v0/airline/${icao3}`, r => (Array.isArray(r) && r[0]?.callsign) || null);
+  return adsbdb[k]?.v || null;
+}
+function planeLine(p) {
+  const i = planeInfo(p); if (!i) return '';
+  const parts = [i.reg, i.type, i.airline || (i.owner && i.owner !== 'Private' ? i.owner : null)].filter(Boolean).map(esc);
+  if (i.from && i.to) parts.push(`${esc(i.from)} → ${esc(i.to)}`);
+  return parts.join(' · ');
+}
+
+// which aircraft a call on the airband was: the transcript names a flight the station saw around then
+const WORDS = { zero: 0, oh: 0, one: 1, two: 2, three: 3, tree: 3, four: 4, five: 5, fife: 5, six: 6, seven: 7, eight: 8, nine: 9, niner: 9 };
+const NATO = { A: 'alpha', B: 'bravo', C: 'charlie', D: 'delta', E: 'echo', F: 'foxtrot', G: 'golf', H: 'hotel', I: 'india', J: 'juliett', K: 'kilo', L: 'lima', M: 'mike',
+               N: 'november', O: 'oscar', P: 'papa', Q: 'quebec', R: 'romeo', S: 'sierra', T: 'tango', U: 'uniform', V: 'victor', W: 'whiskey', X: 'x-ray', Y: 'yankee', Z: 'zulu' };
+function said(text) {
+  // "Springbok three zero one" and "Springbok 3-0-1" both become "springbok 301"
+  return ' ' + text.toLowerCase().replace(/juliet\b/g, 'juliett').replace(/whisky\b/g, 'whiskey').replace(/[^a-z0-9 -]/g, ' ')
+    .replace(/\b(zero|oh|one|two|three|tree|four|five|fife|six|seven|eight|nine|niner)\b/g, w => WORDS[w])
+    .replace(/(\d)[\s-]+(?=\d)/g, '$1').replace(/\s+/g, ' ') + ' ';
+}
+function callFor(clip) {
+  if (clip.band !== 'air' || !clip.text || !hist) return null;
+  const t = said(clip.text);
+  for (const p of hist.planes) {
+    if (!p.callsign || clip.start < p.first - 900 || clip.start > p.last + 900) continue;
+    const m = /^([A-Z]{3})(\d[0-9A-Z]*)$/.exec(p.callsign);
+    let forms = [];
+    if (m) { const w = spoken(m[1]); if (w) forms.push(`${w.toLowerCase()} ${m[2].toLowerCase()}`); forms.push(`${m[1].toLowerCase()} ${m[2].toLowerCase()}`); }
+    // light aircraft use their registration, often only the last three letters: ZS-ABC is "Alpha Bravo Charlie"
+    else if (/^[A-Z0-9]{4,6}$/.test(p.callsign) && /^[A-Z]+$/.test(p.callsign.slice(-3))) {
+      const nato = [...p.callsign].map(ch => NATO[ch] || ch.toLowerCase());
+      forms.push(nato.join(' '), nato.slice(-3).join(' '));
+    }
+    if (forms.some(f => t.includes(' ' + f + ' '))) return p;
+  }
+  return null;
+}
+
 // ---- aircraft ----
 let airMap = null, airLayer = null, leafletLoading = false;
 function loadLeaflet(cb) {
@@ -498,7 +569,7 @@ function renderAircraft() {
     $('#air-now').innerHTML = `<div class="empty"><b>No aircraft in the last 20 minutes</b>Airliners broadcast their position on 1090 MHz. The small antenna hears them best near a window with a clear view of the sky, ideally outdoors and up high. ${n0(a.messages)} messages decoded since the station started.</div>`;
   } else {
     $('#air-now').innerHTML = `<div class="tablewrap"><table class="t"><thead><tr><th>Flight</th><th>Altitude</th><th>Speed</th><th>Heading</th><th>Climb</th><th>Heard</th></tr></thead><tbody>` +
-      list.map(p => `<tr><td><b>${esc(p.callsign || p.icao)}</b>${p.callsign ? ` <span class="hint">${p.icao}</span>` : ''}</td>
+      list.map(p => `<tr><td><b>${esc(p.callsign || p.icao)}</b>${p.callsign ? ` <span class="hint">${p.icao}</span>` : ''}${planeLine(p) ? `<br><span class="hint">${planeLine(p)}</span>` : ''}</td>
         <td>${p.altitude != null ? n0(p.altitude) + ' ft' : '–'}</td><td>${p.speed != null ? p.speed + ' kn' : '–'}</td>
         <td>${p.track != null ? p.track + '°' : '–'}</td>
         <td>${p.vrate != null ? (p.vrate > 0 ? '↑ ' : p.vrate < 0 ? '↓ ' : '') + n0(Math.abs(p.vrate)) + ' ft/min' : '–'}</td>
@@ -528,12 +599,13 @@ function renderPlanes() {
   if (!hist) return;
   const list = hist.planes.slice().sort((a, b) => b.last - a.last);
   $('#planes-hint').textContent = list.length ? `${n0(list.length)} different aircraft` : '';
-  $('#planes').innerHTML = list.length ? list.slice(0, 200).map(p => `
-    <div class="row">${icon('air')}
+  $('#planes').innerHTML = list.length ? list.slice(0, 200).map((p, i) => { const info = i < 60 ? planeLine(p) : ''; const th = i < 60 ? planeInfo(p)?.thumb : null; return `
+    <div class="row">${th ? `<img class="plane-thumb" src="${esc(th)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon('air')}
       <div class="main"><div class="t1"><b>${esc(p.callsign || p.icao)}</b> <span class="hint">${p.icao}</span></div>
+      ${info ? `<div class="t2">${info}</div>` : ''}
       <div class="t2">${p.sightings > 1 ? `seen ${p.sightings} times` : 'seen once'} · ${n0(p.messages)} messages${p.maxAltitude ? ` · up to ${n0(p.maxAltitude)} ft` : ''}</div></div>
       <div class="side">${clock(p.last)}<br>${ago(p.last)}</div>
-    </div>`).join('') : `<div class="empty">None yet.</div>`;
+    </div>`; }).join('') : `<div class="empty">None yet.</div>`;
 }
 
 // ---- settings ----

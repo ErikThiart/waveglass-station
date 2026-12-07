@@ -65,6 +65,10 @@ Star a channel (☆ on the Now or Busy times page) and set Settings → Recordin
 
 With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD picks out the speech and whisper hears only those parts; recordings without any speech are deleted. Transcripts are in English. Whisper rates each stretch of text it writes, and a stretch it was less than 30% sure of is left out (`WG_MIN_CONFIDENCE` changes that), as is one short phrase said over and over, which is whisper stuck in a loop. Whisper gets at most three times the recording's length (at least 30 s) per recording, then that one is skipped (`WG_WHISPER_TIMEOUT`). The Recordings page plays them, shows the text and searches it.
 
+On the airband, a recording whose transcript names a flight the station saw on 1090 MHz around the same time shows that flight under the text: "Springbok three zero one" matches SAA301, and "Alpha Bravo Charlie" matches the light aircraft ZSABC.
+
+The Aircraft page shows each aircraft's registration, type, operator, photo and route. Your browser looks these up at [adsbdb.com](https://www.adsbdb.com/) (free, no account), straight from the page, so nothing goes through the station, and keeps the answers for 30 days. The same lookup gives each airline's spoken callsign for the matching above.
+
 Recordings are kept within a size limit (500 MB by default, about four hours of speech), oldest removed first, and stop while the disk has less than 300 MB free.
 
 The station looks for whisper.cpp in its data folder (`whisper/whisper-cli` and a `ggml-*.bin` model), then for `whisper-cli` on the `PATH` with models in `~/whisper.cpp/models/`. On a Raspberry Pi it transcribes with 3 threads, leaving one core for the radio; a Pi 4 with all four cores transcribing restarted every time. Elsewhere it uses half the cores, at most 4. `WG_WHISPER_THREADS` overrides this.
