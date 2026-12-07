@@ -100,6 +100,13 @@ for path in tracked("*.md"):
         if var not in code_env:
             problem(path, f"{var} is documented but no code reads it")
 
+# 6. Hardware limits learned the hard way.
+# A Raspberry Pi 4 transcribing on all four cores restarted every time (research log, 2026-12-03),
+# so the station gives whisper at most 3 threads on a Pi. WG_WHISPER_THREADS still overrides it per station.
+if "is_raspberry_pi() ? (cores > 3 ? 3 :" not in read("src/clips.c"):
+    problem("src/clips.c", "whisper's default on a Raspberry Pi must stay at 3 threads or fewer (a Pi 4 on 4 cores restarts); "
+            "use WG_WHISPER_THREADS on one station instead, or update this check if transcribe() was restructured")
+
 for p in problems:
     print(p)
 if problems:
