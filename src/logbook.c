@@ -409,6 +409,36 @@ void logbook_station_name(double f, const char *name, const char *text, int pty,
     S.dirty = 1;
 }
 
+#define MAX_SHIPS 2000
+
+void logbook_ship(const ship_t *sh, int new_session)
+{
+    ship_log_t *p = NULL;
+    for (int i = 0; i < S.nshiplog; i++) if (S.shiplog[i].mmsi == sh->mmsi) { p = &S.shiplog[i]; break; }
+    if (!p) {
+        if (S.nshiplog == S.capshiplog) {
+            S.capshiplog = S.capshiplog ? S.capshiplog * 2 : 64;
+            S.shiplog = realloc(S.shiplog, (size_t)S.capshiplog * sizeof *S.shiplog);
+            if (!S.shiplog) abort();
+        }
+        if (S.nshiplog >= MAX_SHIPS) {
+            int old = 0;
+            for (int i = 1; i < S.nshiplog; i++) if (S.shiplog[i].last < S.shiplog[old].last) old = i;
+            S.shiplog[old] = S.shiplog[--S.nshiplog];
+        }
+        p = &S.shiplog[S.nshiplog++];
+        memset(p, 0, sizeof *p);
+        p->mmsi = sh->mmsi;
+        p->first = sh->first;
+    }
+    if (sh->name[0]) snprintf(p->name, sizeof p->name, "%s", sh->name);
+    p->last = sh->last;
+    p->messages++;
+    if (new_session) p->sightings++;
+    if (sh->has_pos) p->had_pos = 1;
+    S.dirty = 1;
+}
+
 void logbook_plane(const aircraft_t *a, int new_session)
 {
     plane_log_t *p = NULL;
@@ -453,6 +483,9 @@ void logbook_clear(void)
     S.nch = 0; S.nbands = 0; S.nst = 0; S.ntx = 0; S.nplanes = 0; ncur = 0;
     memset(S.air_sessions, 0, sizeof S.air_sessions); memset(S.air_seen, 0, sizeof S.air_seen);
     memset(S.air_range, 0, sizeof S.air_range); S.air_positions = 0;
+    S.nshiplog = 0;
+    memset(S.ship_sessions, 0, sizeof S.ship_sessions); memset(S.ship_seen, 0, sizeof S.ship_seen);
+    memset(S.ship_range, 0, sizeof S.ship_range); S.ship_positions = 0;
     S.sweeps_total = 0; S.scanned_total = 0;
     S.dirty = 1;
     logbook_save(1);
@@ -548,7 +581,7 @@ void settings_save(void)
     sb_puts(&b, "{\n  \"scan\": [");
     for (int i = 0; i < s->nscan; i++) { if (i) sb_puts(&b, ", "); sb_jstr(&b, s->scan[i]); }
     sb_printf(&b, "],\n  \"gain\": %d,\n  \"threshold\": ", s->gain); sb_jnum(&b, s->threshold);
-    sb_printf(&b, ",\n  \"aircraftMinutes\": %d,\n  \"fmNames\": %s,\n  \"ppm\": ", s->aircraft_minutes, s->fm_names ? "true" : "false");
+    sb_printf(&b, ",\n  \"aircraftMinutes\": %d,\n  \"shipsMinutes\": %d,\n  \"fmNames\": %s,\n  \"ppm\": ", s->aircraft_minutes, s->ships_minutes, s->fm_names ? "true" : "false");
     sb_jnum(&b, s->ppm);
     sb_puts(&b, ",\n  \"grid\": "); sb_jstr(&b, s->grid);
     sb_printf(&b, ",\n  \"gridPrecise\": %s", s->grid_precise ? "true" : "false");
@@ -608,7 +641,19 @@ static void save_extra(void)
     sb_puts(&b, "],\"airSessions\":"); put_counts(&b, S.air_sessions, WEEK_HOURS);
     sb_puts(&b, ",\"airSeen\":"); put_counts(&b, S.air_seen, WEEK_HOURS);
     sb_puts(&b, ",\"airRangeKm\":"); put_counts(&b, S.air_range, 36);
-    sb_printf(&b, ",\"airPositions\":%.0f}\n", S.air_positions);
+    sb_printf(&b, ",\"airPositions\":%.0f,\"ships\":[", S.air_positions);
+    for (int i = 0; i < S.nshiplog; i++) {
+        ship_log_t *p = &S.shiplog[i];
+        sb_printf(&b, "{\"mmsi\":%u,\"name\":", p->mmsi); sb_jstr(&b, p->name);
+        sb_puts(&b, ",\"first\":"); sb_time(&b, p->first);
+        sb_puts(&b, ",\"last\":"); sb_time(&b, p->last);
+        sb_printf(&b, ",\"sightings\":%d,\"messages\":%d,\"position\":%s},", p->sightings, p->messages, p->had_pos ? "true" : "false");
+    }
+    sb_trim_comma(&b);
+    sb_puts(&b, "],\"shipSessions\":"); put_counts(&b, S.ship_sessions, WEEK_HOURS);
+    sb_puts(&b, ",\"shipSeen\":"); put_counts(&b, S.ship_seen, WEEK_HOURS);
+    sb_puts(&b, ",\"shipRangeKm\":"); put_counts(&b, S.ship_range, 36);
+    sb_printf(&b, ",\"shipPositions\":%.0f}\n", S.ship_positions);
     char p[1100]; path_in(p, sizeof p, "station.json");
     write_file_atomic(p, b.s, b.len);
     sb_free(&b);
@@ -648,6 +693,7 @@ static void load_settings(void)
     s->gain = 60;
     s->threshold = 12;
     s->aircraft_minutes = 1;
+    s->ships_minutes = 1;
     s->fm_names = 1;
     snprintf(s->receiver, sizeof s->receiver, "auto");
 #if defined(__aarch64__) || defined(__arm__)
@@ -676,6 +722,7 @@ static void load_settings(void)
         s->gain = (int)json_num(j, "gain", s->gain);
         s->threshold = (float)json_num(j, "threshold", s->threshold);
         s->aircraft_minutes = (int)json_num(j, "aircraftMinutes", s->aircraft_minutes);
+        s->ships_minutes = (int)json_num(j, "shipsMinutes", s->ships_minutes);
         s->fm_names = (int)json_num(j, "fmNames", s->fm_names);
         s->ppm = json_num(j, "ppm", 0);
         const char *v;
@@ -828,6 +875,25 @@ void logbook_load(void)
         json_nums(j, "airSeen", S.air_seen, WEEK_HOURS);
         json_nums(j, "airRangeKm", S.air_range, 36);
         S.air_positions = json_num(j, "airPositions", 0);
+        jval *sl = json_get(j, "ships");
+        for (jval *e = sl ? sl->child : NULL; e; e = e->next) {
+            ship_t tmp; memset(&tmp, 0, sizeof tmp);
+            tmp.mmsi = (uint32_t)json_num(e, "mmsi", 0);
+            if (!tmp.mmsi) continue;
+            const char *nm = json_str(e, "name");
+            if (nm) snprintf(tmp.name, sizeof tmp.name, "%s", nm);
+            tmp.first = json_time(e, "first");
+            tmp.last = json_time(e, "last");
+            logbook_ship(&tmp, 0);
+            ship_log_t *p2 = &S.shiplog[S.nshiplog - 1];
+            p2->sightings = (int)json_num(e, "sightings", 1);
+            p2->messages = (int)json_num(e, "messages", 0);
+            p2->had_pos = (int)json_num(e, "position", 0);
+        }
+        json_nums(j, "shipSessions", S.ship_sessions, WEEK_HOURS);
+        json_nums(j, "shipSeen", S.ship_seen, WEEK_HOURS);
+        json_nums(j, "shipRangeKm", S.ship_range, 36);
+        S.ship_positions = json_num(j, "shipPositions", 0);
         json_free(j);
     }
     S.dirty = 0;
@@ -967,6 +1033,17 @@ void export_summary(sbuf *b)
         for (int i = 0; i < 36; i++) sb_printf(b, i ? ",%ld" : "%ld", lround(S.air_range[i]));
         sb_printf(b, "],\"positions\":%.0f}", S.air_positions);
     }
+    /* ships on AIS: the same, for marine traffic */
+    spells = 0;
+    for (int h = 0; h < WEEK_HOURS; h++) spells += S.ship_sessions[h];
+    if (spells > 0) {
+        int t[WEEK_HOURS];
+        sb_puts(b, ",\n  \"ships\" : {\"sessions\":"); utc_hours(S.ship_sessions, shift, t); put_ints(b, t);
+        sb_puts(b, ",\"seen\":"); utc_hours(S.ship_seen, shift, t); put_ints(b, t);
+        sb_puts(b, ",\"rangeKm\":[");
+        for (int i = 0; i < 36; i++) sb_printf(b, i ? ",%ld" : "%ld", lround(S.ship_range[i]));
+        sb_printf(b, "],\"positions\":%.0f}", S.ship_positions);
+    }
     sb_puts(b, "\n}\n");
     free(cl);
 }
@@ -1028,5 +1105,19 @@ void export_aircraft_csv(sbuf *b)
         iso_local(p->first, a);
         iso_local(p->last, e);
         sb_printf(b, "%06X,%s,%s,%s,%d,%d,%d,%d\n", p->icao, p->callsign, a, e, p->sightings, p->messages, p->max_alt, p->had_pos);
+    }
+}
+
+void export_ships_csv(sbuf *b)
+{
+    sb_puts(b, "mmsi,name,first_local,last_local,sightings,messages,had_position\n");
+    for (int i = 0; i < S.nshiplog; i++) {
+        ship_log_t *p = &S.shiplog[i];
+        char a[32], e[32], nm[24];
+        iso_local(p->first, a);
+        iso_local(p->last, e);
+        snprintf(nm, sizeof nm, "%s", p->name);
+        for (char *q = nm; *q; q++) if (*q == ',' || *q == '"') *q = ' ';
+        sb_printf(b, "%09u,%s,%s,%s,%d,%d,%d\n", p->mmsi, nm, a, e, p->sightings, p->messages, p->had_pos);
     }
 }

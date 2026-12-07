@@ -93,6 +93,7 @@ Once a day the station sends a `waveglass.spectrum-summary/1` file containing:
 - busy seconds per band and per channel for each hour of the week, with each channel's mode and call count;
 - transmitter counts;
 - for aircraft on 1090 MHz: how many were heard per listening spell, by hour of the week, and the farthest position decoded in each 10° direction (how far your antenna reaches, not where any aircraft was);
+- the same for ships on AIS;
 - its grid square to 6 characters (about 5 km), or 8 characters (under 1 km) if you turn on *Share it to about 1 km*;
 - your antenna description and a random station id.
 
@@ -152,6 +153,7 @@ From Settings → Take the data with you, or directly:
 | `/export/dataset.csv` | One row per channel per UTC hour of the week. |
 | `/export/transmissions.csv` | Every transmission of the last week. |
 | `/export/aircraft.csv` | Every aircraft heard. |
+| `/export/ships.csv` | Every ship heard on AIS. |
 
 The summary and the dataset only include channels heard at least three times, use UTC hours, and contain no times, recordings or names.
 
@@ -184,6 +186,7 @@ There is one receiver, so the station takes turns:
 - **Recording.** When a starred channel is busy, the scanner stays there until the call ends.
 - **FM names**, every few minutes: it tunes each station it has found and decodes RDS for up to 14 seconds, unnamed stations first.
 - **Aircraft**, for the chosen minutes in every ten: 1090 MHz Mode S extended squitters, with positions from CPR pairs. The MSi2500 samples at 6 MS/s. An RTL-SDR samples at 2.4 MS/s and the envelope is resampled to 6 MS/s for the decoder; how many aircraft a real dongle catches has not been measured.
+- **Ships**, for the chosen minutes in every ten, five minutes after the aircraft: AIS on 161.975 and 162.025 MHz. The receiver sits on 162.000 MHz at its scanning rate, mixes each channel down, brings it to 48 kHz and reads the 9600 bit/s GMSK with an FM discriminator, a bit clock and NRZI. Frames with a good CRC give position reports (types 1, 2, 3 and 18) and names and destinations (types 5 and 24). It has been tested on the simulator's ship; how far a real antenna hears ships has not been measured yet.
 - **A Mac listening** comes before all of these, and they wait until it is done.
 
 The scanner, activity log and transmitter fingerprints are ports of the Mac app's, so both produce the same kind of history.

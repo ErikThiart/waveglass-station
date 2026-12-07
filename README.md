@@ -45,7 +45,7 @@ The station scans FM broadcast, aircraft, marine, PMR446 walkie-talkie, two-way 
 
 On channels you star it records each call as a WAV file and, with whisper.cpp, transcribes it on the same machine, so you can search what was said. A Pi only has room for a small model, so for transcripts you can actually read, run [Waveglass Transcriber](transcriber/) on a server or PC of yours, or let the Waveglass Mac app redo them. It can send an ntfy or Telegram alert when a starred channel comes on air, a new regular transmitter appears, or a new aircraft is heard.
 
-It tells transmitters on the same channel apart by their frequency error and signal strength, reads RDS names from FM stations, and decodes ADS-B on 1090 MHz for one minute in ten. The history exports as CSV, or as a file the Waveglass Mac app can open. A paired Mac can also listen live through the station's receiver.
+It tells transmitters on the same channel apart by their frequency error and signal strength, reads RDS names from FM stations, decodes ADS-B on 1090 MHz for one minute in ten, and ships' AIS reports on 162 MHz for one minute in ten. The history exports as CSV, or as a file the Waveglass Mac app can open. A paired Mac can also listen live through the station's receiver.
 
 The [guide](docs/GUIDE.md) covers each of these in detail.
 

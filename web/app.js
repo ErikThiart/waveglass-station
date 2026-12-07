@@ -93,6 +93,7 @@ function showTab(t) {
   if (location.hash.split('&')[0] !== '#' + t) history.replaceState(null, '', '#' + t);
   render();
   if (t === 'aircraft') setTimeout(() => airMap && airMap.invalidateSize(), 50);
+  if (t === 'ships') setTimeout(() => shipMap && shipMap.invalidateSize(), 50);
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
 document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto); });
@@ -104,6 +105,7 @@ const STATE = {
   'scanning': ['Listening', 'live'],
   'fm-names': ['Reading FM names', 'live'],
   'aircraft': ['Watching aircraft', 'live'],
+  'ships': ['Watching ships', 'live'],
   'recording': ['Recording', 'rec'],
   'error': ['Problem', 'err'],
   'remote': ['Listening for the Mac app', 'live'],
@@ -125,6 +127,7 @@ function renderStatus() {
     'scanning': 'Listening',
     'fm-names': 'Reading FM station names',
     'aircraft': 'Listening for aircraft',
+    'ships': 'Listening for ships',
     'recording': 'Recording a transmission',
     'no-receiver': 'Waiting for the receiver',
     'starting': 'Starting up',
@@ -161,6 +164,7 @@ function renderNav() {
     set('transmitters', `${n0(t.regulars)} regulars`);
     set('fm', t.stations ? `${t.named} of ${t.stations} named` : 'None yet');
     set('aircraft', `${n0(t.aircraft)} heard`);
+    set('ships', `${n0((hist.ships || []).length)} heard`);
   }
   set('recordings', clips ? `${n0(clips.count)} kept` : '');
   if (settings) set('settings', settings.share ? (settings.grid ? 'On Atlas · ' + settings.grid.slice(0, settings.gridPrecise ? 8 : 6) : 'Atlas needs a location') : 'Atlas off');
@@ -184,6 +188,7 @@ function renderOnAir() {
   if (!live) return;
   if (!live.receiver) { el.innerHTML = `<div class="empty"><b>The receiver isn't connected</b>Plug it in and listening starts by itself.</div>`; return; }
   if (live.activity === 'aircraft') { el.innerHTML = `<div class="empty"><b>Scanning resumes in a moment</b>The receiver is on 1090 MHz listening for aircraft.</div>`; return; }
+  if (live.activity === 'ships') { el.innerHTML = `<div class="empty"><b>Scanning resumes in a moment</b>The receiver is on 162 MHz listening for ships.</div>`; return; }
   const list = live.onAir.slice().sort((a, b) => (b.live - a.live) || (b.last - a.last));
   if (!list.length) {
     el.innerHTML = `<div class="empty"><b>Quiet right now</b>Anything that comes on air shows up here within a second or two, and stays for a minute.</div>`;
@@ -608,6 +613,53 @@ function renderPlanes() {
     </div>`; }).join('') : `<div class="empty">None yet.</div>`;
 }
 
+// ---- ships ----
+// AIS ship types, by tens (ITU-R M.1371)
+function shipKind(t) {
+  if (t >= 60 && t < 70) return 'Passenger'; if (t >= 70 && t < 80) return 'Cargo'; if (t >= 80 && t < 90) return 'Tanker';
+  if (t === 30) return 'Fishing'; if (t === 31 || t === 32 || t === 52) return 'Tug'; if (t === 36) return 'Sailing'; if (t === 37) return 'Pleasure craft';
+  if (t === 50) return 'Pilot'; if (t === 51) return 'Search and rescue'; if (t === 35) return 'Military'; if (t === 55) return 'Law enforcement';
+  if (t >= 40 && t < 50) return 'High-speed craft'; return '';
+}
+let shipMap = null, shipLayer = null;
+function renderShips() {
+  if (!live || !live.ships) return;
+  const s = live.ships, now = live.now;
+  $('#ship-hint').textContent = !s.minutes ? 'Ship listening is off (Settings).'
+    : s.active ? `Listening now, ${Math.max(0, Math.round(s.sessionEnd - now))} s left`
+    : `Listens ${s.minutes} minute${s.minutes > 1 ? 's' : ''} in every 10 · next in ${dur(Math.max(0, s.next - now))}`;
+  const list = s.list.slice().sort((x, y) => y.last - x.last);
+  $('#ship-now').innerHTML = !list.length
+    ? `<div class="empty"><b>No ships in the last hour</b>Ships report their name and position on AIS, 161.975 and 162.025 MHz. Within sight of the sea, an antenna up high hears them 20 to 40 km out. ${n0(s.messages)} reports decoded since the station started.</div>`
+    : `<div class="tablewrap"><table class="t"><thead><tr><th>Ship</th><th>Kind</th><th>Speed</th><th>Course</th><th>Going to</th><th>Heard</th></tr></thead><tbody>` +
+      list.map(p => `<tr><td><b>${esc(p.name || p.mmsi)}</b>${p.name ? ` <span class="hint">${p.mmsi}</span>` : ''}</td><td>${esc(shipKind(p.type)) || '–'}</td>
+        <td>${p.speed != null ? p.speed + ' kn' : '–'}</td><td>${p.course != null ? p.course + '°' : '–'}</td><td>${esc(p.destination) || '–'}</td><td>${ago(p.last)}</td></tr>`).join('') + `</tbody></table></div>`;
+  const pos = list.filter(p => p.lat != null);
+  $('#ship-map-card').hidden = !pos.length;
+  if (pos.length && tab === 'ships') loadLeaflet(() => {
+    if (!shipMap) {
+      shipMap = L.map('ship-map', { attributionControl: true, zoomControl: true });
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '&copy; OpenStreetMap, &copy; CARTO', maxZoom: 14 }).addTo(shipMap);
+      shipLayer = L.layerGroup().addTo(shipMap);
+      shipMap.fitBounds(L.latLngBounds(pos.map(p => [p.lat, p.lon])).pad(0.5), { maxZoom: 11 });
+    }
+    shipLayer.clearLayers();
+    for (const p of pos) L.circleMarker([p.lat, p.lon], { radius: 6, color: '#2E9BD6', fillColor: '#2E9BD6', fillOpacity: .9 })
+      .bindTooltip(`${esc(p.name || p.mmsi)}${p.speed ? ` · ${p.speed} kn` : ''}`, { permanent: true, direction: 'right' }).addTo(shipLayer);
+  });
+}
+function renderShipLog() {
+  if (!hist) return;
+  const list = (hist.ships || []).slice().sort((a, b) => b.last - a.last);
+  $('#shiplog-hint').textContent = list.length ? `${n0(list.length)} different ships` : '';
+  $('#shiplog').innerHTML = list.length ? list.slice(0, 200).map(p => `
+    <div class="row">${icon('marine')}
+      <div class="main"><div class="t1"><b>${esc(p.name || p.mmsi)}</b> <span class="hint">MMSI ${p.mmsi}</span></div>
+      <div class="t2">${p.sightings > 1 ? `seen ${p.sightings} times` : 'seen once'} · ${n0(p.messages)} reports${p.position ? '' : ' · no position yet'}</div></div>
+      <div class="side">${clock(p.last)}<br>${ago(p.last)}</div>
+    </div>`).join('') : `<div class="empty">None yet.</div>`;
+}
+
 // ---- settings ----
 function renderSettings() {
   if (!settings) return;
@@ -617,6 +669,7 @@ function renderSettings() {
       <div class="ctl"><input type="checkbox" class="switch" data-band="${b.id}" ${b.enabled ? 'checked' : ''}></div>
     </label>`).join('');
   $('#s-air').value = String(settings.aircraftMinutes);
+  $('#s-ships').value = String(settings.shipsMinutes ?? 1);
   if (!$('#s-air').value) $('#s-air').value = '1';
   $('#s-fm').checked = settings.fmNames;
   $('#s-gain').value = settings.gain; $('#s-gain-v').textContent = settings.gain + ' dB';
@@ -678,6 +731,7 @@ $('#band-toggles').addEventListener('change', e => {
   saveSettings({ scan });
 });
 $('#s-air').addEventListener('change', e => saveSettings({ aircraftMinutes: +e.target.value }));
+$('#s-ships').addEventListener('change', e => saveSettings({ shipsMinutes: +e.target.value }));
 $('#s-fm').addEventListener('change', e => saveSettings({ fmNames: e.target.checked }));
 $('#s-gain').addEventListener('input', e => $('#s-gain-v').textContent = e.target.value + ' dB');
 $('#s-gain').addEventListener('change', e => saveSettings({ gain: +e.target.value }));
@@ -909,6 +963,7 @@ function render() {
   if (tab === 'transmitters') renderXmtrs();
   if (tab === 'fm') renderStations();
   if (tab === 'aircraft') { renderAircraft(); renderPlanes(); }
+  if (tab === 'ships') { renderShips(); renderShipLog(); }
   if (tab === 'settings') { renderSettings(); loadRemote(); }
 }
 
@@ -917,6 +972,7 @@ async function poll() {
   renderStatus();
   if (tab === 'now') { renderOnAir(); renderPanos(); }
   if (tab === 'aircraft') renderAircraft();
+  if (tab === 'ships') renderShips();
 }
 async function loadHistory() {
   try { hist = await get('/api/history'); } catch { return; }

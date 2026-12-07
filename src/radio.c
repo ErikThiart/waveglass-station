@@ -25,12 +25,14 @@
 
 #include "msi2500.h"
 #include "msi2500_dsp.h"
+#include "ais.h"
 #include "rx.h"
 
 #define USABLE         0.78
 #define VOICE_MIN_BW   2500     /* Hz: narrower than this is a carrier, not a voice */
 #define ADSB_RATE      6000000.0
 #define ADSB_FREQ      1090000000.0
+#define AIS_FREQ       162000000.0
 #define FM_OFFSET      500000.0
 
 static pthread_t  thread;
@@ -577,19 +579,19 @@ static int grid_centre(const char *g, double *lat, double *lon)
     return 1;
 }
 
-/* how far the station hears aircraft in each direction: a second position that agrees with the
-   first counts (one bad decode can't stretch it), out to 600 km at most */
-static void note_range(double la, double lo)
+/* how far the station hears aircraft (or ships) in each direction, out to max_km: for aircraft a
+   second position that agrees with the first counts, so one bad decode can't stretch it */
+static void note_range(double *range, double *positions, double max_km, double la, double lo)
 {
     double sl, so;
     if (!grid_centre(S.set.grid, &sl, &so)) return;
     double d = dist_km(sl, so, la, lo);
-    if (d > 600) return;
+    if (d > max_km) return;
     double r = M_PI / 180;
     double br = atan2(sin((lo - so) * r) * cos(la * r), cos(sl * r) * sin(la * r) - sin(sl * r) * cos(la * r) * cos((lo - so) * r)) / r;
     int sec = (int)((br < 0 ? br + 360 : br) / 10) % 36;
-    if (d > S.air_range[sec]) { S.air_range[sec] = d; S.dirty = 1; }
-    S.air_positions++;
+    if (d > range[sec]) { range[sec] = d; S.dirty = 1; }
+    (*positions)++;
 }
 
 static void on_modes(const uint8_t msg[14], float level, void *ctx)
@@ -640,7 +642,7 @@ static void on_modes(const uint8_t msg[14], float level, void *ctx)
             ok = cpr_global(a->even_lat, a->even_lon, a->odd_lat, a->odd_lon, odd, &la, &lo);
         if (ok && a->has_pos && dist_km(a->lat, a->lon, la, lo) > 2 + (now - a->lastpos) * 0.35) ok = 0;
         if (ok) {
-            if (a->has_pos) note_range(la, lo);
+            if (a->has_pos) note_range(S.air_range, &S.air_positions, 600, la, lo);
             a->lat = la; a->lon = lo; a->has_pos = 1; a->lastpos = now;
             if (!a->ntrail || dist_km(a->trail[a->ntrail - 1][0], a->trail[a->ntrail - 1][1], la, lo) > 0.2) {
                 if (a->ntrail == 60) { memmove(a->trail[0], a->trail[1], sizeof a->trail[0] * 59); a->ntrail--; }
@@ -731,6 +733,77 @@ static void aircraft_session(int minutes)
     if (!device_ok()) return;
     rxb->gain(S.set.gain);
     restart_at(scan_rate);
+}
+
+/* ---- ships (AIS) ----
+ * The two AIS channels, 161.975 and 162.025 MHz, both fit in the I/Q around 162.000 MHz,
+ * at the scanning rate. */
+
+static void on_ais(const ais_msg_t *m, void *ctx)
+{
+    (void)ctx;
+    double now = now_s();
+    pthread_mutex_lock(&S.lock);
+    S.ship_frames++;
+    ship_t *s = NULL;
+    for (int i = 0; i < S.nships; i++) if (S.ships[i].mmsi == m->mmsi) { s = &S.ships[i]; break; }
+    if (!s) {
+        if (S.nships == 128) {
+            int old = 0;
+            for (int i = 1; i < S.nships; i++) if (S.ships[i].last < S.ships[old].last) old = i;
+            S.ships[old] = S.ships[--S.nships];
+        }
+        s = &S.ships[S.nships++];
+        memset(s, 0, sizeof *s);
+        s->mmsi = m->mmsi;
+        s->first = now;
+    }
+    int new_session = s->last < S.ship_session_start;
+    s->last = now;
+    s->messages++;
+    if (m->name[0]) snprintf(s->name, sizeof s->name, "%s", m->name);
+    if (m->destination[0]) snprintf(s->destination, sizeof s->destination, "%s", m->destination);
+    if (m->ship_type) s->ship_type = m->ship_type;
+    if (m->has_speed) { s->speed = m->speed; s->has_speed = 1; }
+    if (m->has_course) { s->course = m->course; s->has_course = 1; }
+    if (m->has_pos) {
+        s->lat = m->lat; s->lon = m->lon; s->has_pos = 1;
+        note_range(S.ship_range, &S.ship_positions, 300, m->lat, m->lon);
+    }
+    logbook_ship(s, new_session);
+    pthread_mutex_unlock(&S.lock);
+}
+
+static void ships_session(int minutes)
+{
+    double now = now_s();
+    pthread_mutex_lock(&S.lock);
+    S.ship_session_start = now;
+    S.ship_session_end = now + minutes * 60.0;
+    pthread_mutex_unlock(&S.lock);
+    set_status(ACT_SHIPS, "Listening for ships on 162 MHz");
+    rxb->tune(AIS_FREQ);
+    rx_discard();
+    ais_rx *a = ais_new(scan_rate, on_ais, NULL);
+    const size_t n = (size_t)(scan_rate / 100);
+    float *iq = malloc(sizeof(float) * 2 * n);
+    while (a && iq && running && now_s() < S.ship_session_end && !S.plan_changed && !remote_wanted()) {
+        if (!rx_read(iq, n, 1.0)) { if (!device_ok()) break; continue; }
+        ais_process(a, iq, n);
+        int left = (int)(S.ship_session_end - now_s());
+        set_status(ACT_SHIPS, "Listening for ships on 162 MHz (%d s left)", left > 0 ? left : 0);
+    }
+    free(iq);
+    ais_free(a);
+    pthread_mutex_lock(&S.lock);
+    S.ship_session_end = now_s();
+    if (S.ship_session_end - S.ship_session_start >= 30) {
+        int seen = 0;
+        for (int i = 0; i < S.nships; i++) if (S.ships[i].last >= S.ship_session_start) seen++;
+        int h = week_hour(S.ship_session_start);
+        S.ship_sessions[h] += 1; S.ship_seen[h] += seen; S.dirty = 1;
+    }
+    pthread_mutex_unlock(&S.lock);
 }
 
 /* ---- recording a transmission ----
@@ -1172,6 +1245,7 @@ static void *radio_main(void *arg)
     double next_save = now_s() + 60;
     pthread_mutex_lock(&S.lock);
     S.air_next = now_s() + 120;          /* scan first, so the dashboard fills up */
+    S.ship_next = now_s() + 420;         /* and ships half way between aircraft spells */
     S.next_fm = now_s() + 45;
     pthread_mutex_unlock(&S.lock);
 
@@ -1198,6 +1272,9 @@ static void *radio_main(void *arg)
         } else if (S.set.aircraft_minutes > 0 && now >= S.air_next) {
             S.air_next = now + 600;
             aircraft_session(S.set.aircraft_minutes);
+        } else if (S.set.ships_minutes > 0 && now >= S.ship_next && rxb->supported(AIS_FREQ)) {
+            S.ship_next = now + 600;
+            ships_session(S.set.ships_minutes);
         } else if (S.set.fm_names && now >= S.next_fm) {
             double list[4];
             int n = fm_candidates(now, list, 4);

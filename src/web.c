@@ -72,7 +72,7 @@ static void respond_json(int fd, sbuf *b) { respond(fd, 200, "application/json; 
 
 /* ---- API ---- */
 
-static const char *ACT[] = { "starting", "no-receiver", "scanning", "fm-names", "aircraft", "error", "recording", "remote" };
+static const char *ACT[] = { "starting", "no-receiver", "scanning", "fm-names", "aircraft", "error", "recording", "remote", "ships" };
 
 static const char *band_name(const char *id)
 {
@@ -178,6 +178,26 @@ static void api_live(sbuf *b)
         sb_puts(b, ",\"last\":"); sb_jnum(b, a->last);
         sb_printf(b, ",\"messages\":%d,\"level\":", a->messages); sb_jnum(b, round(a->level));
         sb_puts(b, "},");
+    }
+    sb_trim_comma(b);
+    sb_printf(b, "]},\"ships\":{\"minutes\":%d,\"active\":%s,\"sessionEnd\":", S.set.ships_minutes, S.activity == ACT_SHIPS ? "true" : "false");
+    sb_jnum(b, S.ship_session_end);
+    sb_puts(b, ",\"next\":"); sb_jnum(b, S.ship_next);
+    sb_printf(b, ",\"messages\":%llu,\"list\":[", (unsigned long long)S.ship_frames);
+    for (int i = 0; i < S.nships; i++) {
+        ship_t *s = &S.ships[i];
+        if (now - s->last > 60 * 60) continue;
+        sb_printf(b, "{\"mmsi\":\"%09u\",\"name\":", s->mmsi); sb_jstr(b, s->name);
+        sb_puts(b, ",\"destination\":"); sb_jstr(b, s->destination);
+        sb_printf(b, ",\"type\":%d", s->ship_type);
+        sb_puts(b, ",\"speed\":"); if (s->has_speed) sb_jnum(b, round(s->speed * 10) / 10); else sb_puts(b, "null");
+        sb_puts(b, ",\"course\":"); if (s->has_course) sb_jnum(b, round(s->course)); else sb_puts(b, "null");
+        if (s->has_pos) {
+            sb_puts(b, ",\"lat\":"); sb_jnum(b, round(s->lat * 1e5) / 1e5);
+            sb_puts(b, ",\"lon\":"); sb_jnum(b, round(s->lon * 1e5) / 1e5);
+        }
+        sb_puts(b, ",\"last\":"); sb_jnum(b, s->last);
+        sb_printf(b, ",\"messages\":%d},", s->messages);
     }
     sb_trim_comma(b);
     sb_puts(b, "]}}");
@@ -338,6 +358,14 @@ static void api_history(sbuf *b)
                   p->first, p->last, p->sightings, p->messages, p->max_alt, p->had_pos ? "true" : "false");
     }
     sb_trim_comma(b);
+    sb_puts(b, "],\"ships\":[");
+    for (int i = 0; i < S.nshiplog; i++) {
+        ship_log_t *p = &S.shiplog[i];
+        sb_printf(b, "{\"mmsi\":\"%09u\",\"name\":", p->mmsi); sb_jstr(b, p->name);
+        sb_printf(b, ",\"first\":%.0f,\"last\":%.0f,\"sightings\":%d,\"messages\":%d,\"position\":%s},",
+                  p->first, p->last, p->sightings, p->messages, p->had_pos ? "true" : "false");
+    }
+    sb_trim_comma(b);
     sb_puts(b, "]}");
     pthread_mutex_unlock(&S.lock);
 }
@@ -360,7 +388,7 @@ static void api_settings(sbuf *b)
     }
     sb_trim_comma(b);
     sb_printf(b, "],\"gain\":%d,\"threshold\":", s->gain); sb_jnum(b, s->threshold);
-    sb_printf(b, ",\"aircraftMinutes\":%d,\"fmNames\":%s,\"ppm\":", s->aircraft_minutes, s->fm_names ? "true" : "false");
+    sb_printf(b, ",\"aircraftMinutes\":%d,\"shipsMinutes\":%d,\"fmNames\":%s,\"ppm\":", s->aircraft_minutes, s->ships_minutes, s->fm_names ? "true" : "false");
     sb_jnum(b, s->ppm);
     sb_puts(b, ",\"grid\":"); sb_jstr(b, s->grid);
     sb_printf(b, ",\"gridPrecise\":%s", s->grid_precise ? "true" : "false");
@@ -473,6 +501,7 @@ static const char *post_settings(const char *body)
     s.gain = (int)fmax(0, fmin(102, json_num(j, "gain", s.gain)));
     s.threshold = (float)fmax(6, fmin(30, json_num(j, "threshold", s.threshold)));
     s.aircraft_minutes = (int)fmax(0, fmin(10, json_num(j, "aircraftMinutes", s.aircraft_minutes)));
+    s.ships_minutes = (int)fmax(0, fmin(5, json_num(j, "shipsMinutes", s.ships_minutes)));
     s.fm_names = json_num(j, "fmNames", s.fm_names) != 0;
     s.ppm = fmax(-200, fmin(200, json_num(j, "ppm", s.ppm)));
     const char *v;
@@ -521,6 +550,7 @@ static const char *post_settings(const char *body)
                      || s.light != S.set.light;
         if (strcmp(s.receiver, S.set.receiver)) S.reopen = 1;
         if (json_get(j, "aircraftMinutes") && s.aircraft_minutes != S.set.aircraft_minutes) S.air_next = now_s() + 30;
+        if (json_get(j, "shipsMinutes") && s.ships_minutes != S.set.ships_minutes) S.ship_next = now_s() + 45;
         S.set = s;
         settings_save();
         if (replan) radio_replan();
@@ -728,6 +758,7 @@ static void *conn_main(void *arg)
         else if (!strcmp(path, "/export/dataset.csv")) send_export(fd, "waveglass-dataset.csv", "text/csv", export_csv);
         else if (!strcmp(path, "/export/transmissions.csv")) send_export(fd, "transmissions.csv", "text/csv", export_transmissions_csv);
         else if (!strcmp(path, "/export/aircraft.csv")) send_export(fd, "aircraft.csv", "text/csv", export_aircraft_csv);
+        else if (!strcmp(path, "/export/ships.csv")) send_export(fd, "ships.csv", "text/csv", export_ships_csv);
         else serve_static(fd, path);
         sb_free(&b);
     } else if (!strcmp(method, "POST")) {

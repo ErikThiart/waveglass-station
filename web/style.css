@@ -181,6 +181,7 @@ table.t td { padding: 9px 8px; border-bottom: 1px solid var(--line); font-varian
 table.t tr:last-child td { border-bottom: 0; }
 .tablewrap { overflow-x: auto; }
 #air-map { height: 380px; border-radius: var(--r-m); overflow: hidden; background: var(--tile-2); }
+#ship-map { height: 380px; border-radius: var(--r-m); overflow: hidden; background: var(--tile-2); }
 
 /* ---- controls ---- */
 input[type=text], input[type=number], input[type=url], input[type=password], input[type=search], select {

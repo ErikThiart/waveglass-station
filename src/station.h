@@ -121,6 +121,23 @@ typedef struct {
     double   even_at, odd_at;
 } aircraft_t;
 
+typedef struct {               /* a ship heard on AIS in the last while */
+    uint32_t mmsi;
+    char     name[21], destination[21];
+    int      ship_type;
+    double   lat, lon; int has_pos;
+    double   speed, course; int has_speed, has_course;
+    double   first, last;
+    int      messages;
+} ship_t;
+
+typedef struct {               /* every ship ever heard (kept across restarts) */
+    uint32_t mmsi;
+    char     name[21];
+    double   first, last;
+    int      sightings, messages, had_pos;
+} ship_log_t;
+
 typedef struct {               /* every aircraft ever heard (kept across restarts) */
     uint32_t icao;
     char     callsign[12];
@@ -178,6 +195,7 @@ typedef struct {
     int    gain;                /* scanner gain, dB */
     float  threshold;           /* dB above the noise floor */
     int    aircraft_minutes;    /* per 10 minutes: 0 = off */
+    int    ships_minutes;       /* AIS on 162 MHz, per 10 minutes: 0 = off */
     int    fm_names;            /* read FM station names */
     double ppm;
     char   grid[12];            /* Maidenhead, 4 to 8 characters, as set (stays on the station) */
@@ -213,7 +231,7 @@ typedef struct {
     int    setup_done;
 } settings_t;
 
-typedef enum { ACT_STARTING = 0, ACT_NO_RECEIVER, ACT_SCANNING, ACT_FM_NAMES, ACT_AIRCRAFT, ACT_ERROR, ACT_RECORDING, ACT_REMOTE } activity_t;
+typedef enum { ACT_STARTING = 0, ACT_NO_RECEIVER, ACT_SCANNING, ACT_FM_NAMES, ACT_AIRCRAFT, ACT_ERROR, ACT_RECORDING, ACT_REMOTE, ACT_SHIPS } activity_t;
 
 typedef struct {
     pthread_mutex_t lock;
@@ -230,6 +248,8 @@ typedef struct {
     double       air_seen[WEEK_HOURS];      /* aircraft heard in them, added up */
     double       air_range[36];             /* farthest position decoded, km, per 10 degree bearing from the grid square */
     double       air_positions;             /* positions decoded, all told */
+    ship_log_t  *shiplog; int nshiplog, capshiplog;
+    double       ship_sessions[WEEK_HOURS], ship_seen[WEEK_HOURS], ship_range[36], ship_positions;
     double       last_scan;
     double       started;
     uint64_t     sweeps_total;
@@ -249,6 +269,9 @@ typedef struct {
     aircraft_t   air[256]; int nair;
     uint64_t     air_messages;
     double       air_session_start, air_session_end, air_next;
+    ship_t       ships[128]; int nships;
+    uint64_t     ship_frames;
+    double       ship_session_start, ship_session_end, ship_next;
     int          receiver_present;
     int          simulated;      /* the simulator ran: its made-up traffic never goes to Atlas */
     int          gain_now;
@@ -279,6 +302,8 @@ void   logbook_record_sweep(double now, double duration, const char (*bands)[12]
                             const double (*stations)[2], int nstations);
 void   logbook_station_name(double f, const char *name, const char *text, int pty, int pi);
 void   logbook_plane(const aircraft_t *a, int new_session);
+void   logbook_ship(const ship_t *s, int new_session);
+void   export_ships_csv(sbuf *b);
 void   logbook_clear(void);
 void   settings_save(void);
 /* exports (caller holds the lock) */
