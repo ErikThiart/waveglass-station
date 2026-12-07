@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Erik Thiart */
 #define _GNU_SOURCE
 #include "rx.h"
+#include "ais.h"
 
 #include <dlfcn.h>
 #include <math.h>
@@ -289,7 +290,7 @@ const rx_backend RX_RTL = {
  */
 
 typedef struct { double f; int kind; double period, on, phase0, err; float level; } simsig_t;
-enum { S_WFM, S_NFM, S_AM, S_ADSB };
+enum { S_WFM, S_NFM, S_AM, S_ADSB, S_AIS };
 static const simsig_t SIMS[] = {
     {  93.0e6,    S_WFM,  0,  0,  0,    0,   -30 },
     {  97.8e6,    S_WFM,  0,  0,  0,    0,   -36 },
@@ -299,6 +300,7 @@ static const simsig_t SIMS[] = {
     { 156.800e6,  S_NFM, 25,  5,  3, -200,   -42 },
     { 118.100e6,  S_AM,  15,  4,  7,    0,   -44 },
     { 1090e6,     S_ADSB, 0.25, 0, 0,  0,    -30 },
+    { 161.975e6,  S_AIS,  2,   0,  0,  400,   -45 },
 };
 static const char *SIM_ADSB[] = {
     "8D4840D6202CC371C32CE0576098", "8D40621D58C382D690C8AC2863A7", "8D40621D58C386435CC412692AD6",
@@ -325,7 +327,7 @@ static void *sim_main(void *a)
     const size_t blk = 24000;              /* 10 ms at 2.4 MS/s */
     int16_t *buf = malloc(sizeof(int16_t) * 2 * 120000);
     float *re = malloc(sizeof(float) * 120000), *im = malloc(sizeof(float) * 120000);
-    double ph[8] = {0};
+    double ph[16] = {0};
     double t = mono() - sim_t0, next = mono();
     uint64_t adsb_n = 0;
     while (sim_on) {
@@ -339,6 +341,25 @@ static void *sim_main(void *a)
             double off = s->f + s->err - fc;
             if (fabs(off) > sim_rate * 0.45) continue;
             double amp = pow(10, (s->level + (sim_gain - 60) * 0.5) / 20.0);
+            if (s->kind == S_AIS) {
+                /* a ship's report every 2 s, its name every other time: GMSK-like FM at 9600 bit/s */
+                static uint8_t lv[800]; static int nlv, which; static double start = -1, prevf;
+                if (start < 0 || t - start > s->period) {
+                    uint8_t pl[53];
+                    int nb = ais_sim_payload(which, pl); which ^= 1;
+                    nlv = ais_encode(pl, nb, lv, 800); start = t;
+                }
+                double w0 = 2 * M_PI * off / sim_rate;
+                for (size_t i = 0; i < n; i++) {
+                    int bit = (int)((t + i / sim_rate - start) * 9600);
+                    if (bit < 0 || bit >= nlv) continue;
+                    prevf += ((lv[bit] ? 1 : -1) - prevf) * (9600.0 * 5 / sim_rate);
+                    ph[k] += w0 + 2 * M_PI * 2400 * prevf / sim_rate;
+                    re[i] += (float)(amp * cos(ph[k])); im[i] += (float)(amp * sin(ph[k]));
+                }
+                ph[k] = fmod(ph[k], 2 * M_PI);
+                continue;
+            }
             if (s->kind == S_ADSB) {
                 /* one reply every 0.25 s: 8 us preamble, 112 bits of pulse position */
                 double tb = t + (double)n / sim_rate;

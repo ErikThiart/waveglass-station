@@ -28,7 +28,7 @@ To build from source instead, see [Installing from source](docs/GUIDE.md#install
 
 ## First run
 
-Open the address on any device on the same network. The first visit asks for a name for the station, which bands to scan, whether to record, roughly where it is (a grid square), and whether to share an anonymous weekly summary with the [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) map. Sharing is on by default and that page has the switch to turn it off.
+Open the address on any device on the same network. The first visit asks for a name for the station, which bands to scan, whether to record, roughly where it is (a grid square), and whether to share an anonymous daily summary with the [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) map. Sharing is on by default and that page has the switch to turn it off.
 
 Without a receiver, you can try the dashboard against the built-in simulator. From the source folder (`~/waveglass-station` after the one-line install):
 
@@ -45,7 +45,7 @@ The station scans FM broadcast, aircraft, marine, PMR446 walkie-talkie, two-way 
 
 On channels you star it records each call as a WAV file and, with whisper.cpp, transcribes it on the same machine, so you can search what was said. A Pi only has room for a small model, so for transcripts you can actually read, run [Waveglass Transcriber](transcriber/) on a server or PC of yours, or let the Waveglass Mac app redo them. It can send an ntfy or Telegram alert when a starred channel comes on air, a new regular transmitter appears, or a new aircraft is heard.
 
-It tells transmitters on the same channel apart by their frequency error and signal strength, reads RDS names from FM stations, and decodes ADS-B on 1090 MHz for one minute in ten. The history exports as CSV, or as a file the Waveglass Mac app can open. A paired Mac can also listen live through the station's receiver.
+It tells transmitters on the same channel apart by their frequency error and signal strength, reads RDS names from FM stations, decodes ADS-B on 1090 MHz for one minute in ten, and ships' AIS reports on 162 MHz for one minute in ten. The history exports as CSV, or as a file the Waveglass Mac app can open. A paired Mac can also listen live through the station's receiver.
 
 The [guide](docs/GUIDE.md) covers each of these in detail.
 
@@ -63,7 +63,7 @@ If both kinds of receiver are plugged in, the station uses the MSi2500. Settings
 
 ## Privacy and security
 
-Everything the station hears stays on the device, unless you set up your own transcriber, which gets the recordings to transcribe and keeps none of them. The only thing it sends out is the weekly Atlas summary: busy hours per channel and a grid square about 5 km across, never audio, transcripts, names or exact times. [Waveglass Atlas](docs/GUIDE.md#waveglass-atlas) in the guide lists every field, and the dashboard shows the exact file before it goes.
+Everything the station hears stays on the device, unless you set up your own transcriber, which gets the recordings to transcribe and keeps none of them. The only thing it sends out is the daily Atlas summary: busy hours per channel, how far it hears aircraft, and a grid square about 5 km across, never audio, transcripts, names or exact times. [Waveglass Atlas](docs/GUIDE.md#waveglass-atlas) in the guide lists every field, and the dashboard shows the exact file before it goes.
 
 The dashboard has no password. Anyone on your network can open it, play recordings and change settings, so keep it off the internet. To reach it from elsewhere, use a private network such as [Tailscale](https://tailscale.com/).
 

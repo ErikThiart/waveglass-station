@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 Erik Thiart */
 /*
- * Phone alerts and the weekly Atlas upload. Both go out over HTTPS through the
+ * Phone alerts and the daily Atlas upload. Both go out over HTTPS through the
  * curl program (present on every desktop and Raspberry Pi OS install), run with
  * an argument list, never a shell. Alerts are queued so the radio never waits.
  *
@@ -120,15 +120,15 @@ void atlas_upload_now(void)
     pthread_cond_signal(&qcv);
 }
 
-/* ---- Waveglass Atlas: a weekly summary, stored and forwarded ----
+/* ---- Waveglass Atlas: a daily summary, stored and forwarded ----
  *
  * A station may be on a hill with solar power and internet only now and then. So the
- * weekly summary is not sent straight away: it goes into the outbox folder, and the
+ * summary is not sent straight away: it goes into the outbox folder, and the
  * outbox is emptied oldest first whenever the map server can be reached. The server
  * keeps one summary per station per day, so sending one twice never counts twice.
  */
 
-#define OUTBOX_MAX 120                    /* about two years of weekly summaries */
+#define OUTBOX_MAX 120                    /* about four months of daily summaries */
 
 int clock_synced(void)
 {
@@ -165,7 +165,7 @@ static void outbox_free(char **v, int n) { for (int i = 0; i < n; i++) free(v[i]
 
 int atlas_queued(void) { char **v; int n = outbox_list(&v); outbox_free(v, n); return n; }
 
-/* Put this week's summary in the outbox (called with S.lock held). */
+/* Put today's summary in the outbox (called with S.lock held). */
 static void snapshot(double now)
 {
     char d[1100], path[1300], day[11];
@@ -222,8 +222,8 @@ static void atlas_work(int forced)
         pthread_mutex_unlock(&S.lock);
         return;
     }
-    /* a week of listening (or "Send now") makes a summary, internet or not */
-    if ((S.nch || S.nbands) && (forced || now - s.share_snap >= 7 * 86400)) snapshot(now);
+    /* a day of listening (or "Send now") makes a summary, internet or not */
+    if ((S.nch || S.nbands) && (forced || now - s.share_snap >= 86400)) snapshot(now);
     pthread_mutex_unlock(&S.lock);
 
     if (!forced && now < s.share_next && !network_changed()) return;

@@ -65,6 +65,10 @@ Star a channel (☆ on the Now or Busy times page) and set Settings → Recordin
 
 With whisper.cpp installed, each recording is transcribed in the background at the lowest priority, newest first. Silero VAD picks out the speech and whisper hears only those parts; recordings without any speech are deleted. Transcripts are in English. Whisper rates each stretch of text it writes, and a stretch it was less than 30% sure of is left out (`WG_MIN_CONFIDENCE` changes that), as is one short phrase said over and over, which is whisper stuck in a loop. Whisper gets at most three times the recording's length (at least 30 s) per recording, then that one is skipped (`WG_WHISPER_TIMEOUT`). The Recordings page plays them, shows the text and searches it.
 
+On the airband, a recording whose transcript names a flight the station saw on 1090 MHz around the same time shows that flight under the text: "Springbok three zero one" matches SAA301, and "Alpha Bravo Charlie" matches the light aircraft ZSABC.
+
+The Aircraft page shows each aircraft's registration, type, operator, photo and route. Your browser looks these up at [adsbdb.com](https://www.adsbdb.com/) (free, no account), straight from the page, so nothing goes through the station, and keeps the answers for 30 days. The same lookup gives each airline's spoken callsign for the matching above.
+
 Recordings are kept within a size limit (500 MB by default, about four hours of speech), oldest removed first, and stop while the disk has less than 300 MB free.
 
 The station looks for whisper.cpp in its data folder (`whisper/whisper-cli` and a `ggml-*.bin` model), then for `whisper-cli` on the `PATH` with models in `~/whisper.cpp/models/`. On a Raspberry Pi it transcribes with 3 threads, leaving one core for the radio; a Pi 4 with all four cores transcribing restarted every time. Elsewhere it uses half the cores, at most 4. `WG_WHISPER_THREADS` overrides this.
@@ -84,10 +88,12 @@ Settings → Alerts. Either or both of:
 
 [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) is a public map of how busy the radio bands are, and an open dataset. Sharing is on by default. The first-run setup says so next to its off switch, and Settings → Waveglass Atlas turns it off at any time.
 
-Once a week the station sends a `waveglass.spectrum-summary/1` file containing:
+Once a day the station sends a `waveglass.spectrum-summary/1` file containing:
 
 - busy seconds per band and per channel for each hour of the week, with each channel's mode and call count;
 - transmitter counts;
+- for aircraft on 1090 MHz: how many were heard per listening spell, by hour of the week, and the farthest position decoded in each 10° direction (how far your antenna reaches, not where any aircraft was);
+- the same for ships on AIS;
 - its grid square to 6 characters (about 5 km), or 8 characters (under 1 km) if you turn on *Share it to about 1 km*;
 - your antenna description and a random station id.
 
@@ -147,6 +153,7 @@ From Settings → Take the data with you, or directly:
 | `/export/dataset.csv` | One row per channel per UTC hour of the week. |
 | `/export/transmissions.csv` | Every transmission of the last week. |
 | `/export/aircraft.csv` | Every aircraft heard. |
+| `/export/ships.csv` | Every ship heard on AIS. |
 
 The summary and the dataset only include channels heard at least three times, use UTC hours, and contain no times, recordings or names.
 
@@ -179,6 +186,7 @@ There is one receiver, so the station takes turns:
 - **Recording.** When a starred channel is busy, the scanner stays there until the call ends.
 - **FM names**, every few minutes: it tunes each station it has found and decodes RDS for up to 14 seconds, unnamed stations first.
 - **Aircraft**, for the chosen minutes in every ten: 1090 MHz Mode S extended squitters, with positions from CPR pairs. The MSi2500 samples at 6 MS/s. An RTL-SDR samples at 2.4 MS/s and the envelope is resampled to 6 MS/s for the decoder; how many aircraft a real dongle catches has not been measured.
+- **Ships**, for the chosen minutes in every ten, five minutes after the aircraft: AIS on 161.975 and 162.025 MHz. The receiver sits on 162.000 MHz at its scanning rate, mixes each channel down, brings it to 48 kHz and reads the 9600 bit/s GMSK with an FM discriminator, a bit clock and NRZI. Frames with a good CRC give position reports (types 1, 2, 3 and 18) and names and destinations (types 5 and 24). It has been tested on the simulator's ship; how far a real antenna hears ships has not been measured yet.
 - **A Mac listening** comes before all of these, and they wait until it is done.
 
 The scanner, activity log and transmitter fingerprints are ports of the Mac app's, so both produce the same kind of history.
