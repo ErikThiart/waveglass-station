@@ -396,6 +396,10 @@ static void api_transcribe(conn_t *c, int who, const char *req, const unsigned c
     p.temperature_inc = 0;     /* no fallback: on radio noise that is what runs on into loops */
     p.no_context = true;
     if (g_vad[0]) { p.vad = true; p.vad_model_path = g_vad; }
+    /* the encoder sized to the recording instead of whisper's fixed 30 s window (50 steps a
+       second, plus a second of slack): on a CPU the encoder is most of the time, and a radio
+       call is seldom more than a few seconds. Station does the same on the Pi. */
+    if (secs < 29) p.audio_ctx = (int)((secs + 1) * 50);
     /* give up after 3x the recording's length, at least a minute */
     abort_t ab = { t0, secs * 3 > 60 ? secs * 3 : 60 };
     p.abort_callback = too_long;
