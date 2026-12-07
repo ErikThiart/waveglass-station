@@ -6,6 +6,7 @@
 #   ./install.sh --with-transcripts         also build whisper.cpp and fetch a speech model
 #                                           (base.en, 142 MB; --with-transcripts=tiny|base|small
 #                                           to choose)
+#   ./install.sh --no-auto-update           don't update itself every night
 #   ./install.sh --remove                   stop it and remove it (the history is kept)
 set -e
 cd "$(dirname "$0")"
@@ -21,18 +22,21 @@ APP="$HOME/.local/share/applications/$ID.desktop"
 ICON="$HOME/.local/share/icons/hicolor/scalable/apps/$ID.svg"
 PORT=8457
 TRANSCRIPTS=""
+AUTO_UPDATE=1
+UPDATER="$HOME/.local/bin/$ID-update"
 
 for a in "$@"; do
     case "$a" in
     --remove)
-        systemctl --user disable --now "$ID" 2>/dev/null || true
-        rm -f "$BIN" "$UNIT" "$APP" "$ICON"
+        systemctl --user disable --now "$ID" "$ID-update.timer" 2>/dev/null || true
+        rm -f "$BIN" "$BIN.previous" "$UNIT" "$APP" "$ICON" "$UPDATER" "$UNIT_DIR/$ID-update.service" "$UNIT_DIR/$ID-update.timer"
         systemctl --user daemon-reload
         echo "Removed. The history and recordings are still in $DATA."
         exit 0 ;;
+    --no-auto-update) AUTO_UPDATE="" ;;
     --with-transcripts) TRANSCRIPTS=base.en ;;
     --with-transcripts=*) TRANSCRIPTS="${a#*=}"; case "$TRANSCRIPTS" in tiny|base|small) TRANSCRIPTS="$TRANSCRIPTS.en";; esac ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $a"; exit 2 ;;
     esac
 done
@@ -109,6 +113,40 @@ Icon=$ID
 Categories=AudioVideo;HamRadio;Network;
 Terminal=false
 DESKTOP
+
+# every night: move to the newest release, and go back if it doesn't come up (update.sh)
+if [ -n "$AUTO_UPDATE" ] && [ -d .git ]; then
+    # a new file rather than an overwrite, because the updater may be the one running this
+    install -m 755 update.sh "$UPDATER.new" && mv -f "$UPDATER.new" "$UPDATER"
+    CORE_DIR=$(cd "${WAVEGLASS_CORE:-../waveglass-core}" && pwd)
+    cat > "$UNIT_DIR/$ID-update.service" <<UNIT
+[Unit]
+Description=Update $NAME to the newest release
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment="WAVEGLASS_SRC=$PWD" "WAVEGLASS_CORE=$CORE_DIR"
+ExecStart=$UPDATER
+Nice=10
+UNIT
+    cat > "$UNIT_DIR/$ID-update.timer" <<UNIT
+[Unit]
+Description=Look for a new $NAME release every night
+
+[Timer]
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable --now "$ID-update.timer" >/dev/null 2>&1
+elif [ -z "$AUTO_UPDATE" ]; then
+    systemctl --user disable --now "$ID-update.timer" 2>/dev/null || true
+fi
 
 systemctl --user daemon-reload
 systemctl --user enable --now "$ID" >/dev/null 2>&1

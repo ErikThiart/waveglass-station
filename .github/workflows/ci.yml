@@ -32,6 +32,8 @@ jobs:
         run: make test CORE=core
       - name: Your own transcriber (connect code, sending recordings, the Mac app's transcripts API)
         run: tests/transcriber.sh build/waveglass-station
+      - name: Nightly updater (new release, rollback of a bad one)
+        run: tests/update.sh core
 
   transcriber:
     name: Waveglass Transcriber (Linux x86_64)
