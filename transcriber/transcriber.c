@@ -317,6 +317,44 @@ static int is_loop(const char *text)
     return 0;
 }
 
+/* A real sentence that runs on into a loop ("... we're there, we're there, we're there"):
+   keep one copy of the phrase. is_loop only drops a segment that is all repeats. */
+static void trim_tail(char *t)
+{
+    char *at[256];
+    char wd[256][24];
+    int n = 0;
+    for (char *p = t; *p; ) {
+        while (*p && !isalnum((unsigned char)*p)) p++;
+        if (!*p) break;
+        if (n == 256) { memmove(at, at + 128, 128 * sizeof *at); memmove(wd, wd + 128, sizeof wd / 2); n = 128; }
+        at[n] = p;
+        int l = 0;
+        while (isalnum((unsigned char)*p) || *p == '\'') {
+            if (l < 23) wd[n][l++] = (char)tolower((unsigned char)*p);
+            p++;
+        }
+        wd[n][l] = 0;
+        n++;
+    }
+    for (int per = 1; per <= 8; per++) {
+        int reps = 1;
+        while ((reps + 1) * per <= n) {
+            int same = 1;
+            for (int i = 0; i < per && same; i++)
+                same = !strcmp(wd[n - 1 - i], wd[n - 1 - i - reps * per]);
+            if (!same) break;
+            reps++;
+        }
+        if (reps >= 3) {
+            char *cut = at[n - (reps - 1) * per];
+            while (cut > t && (cut[-1] == ' ' || cut[-1] == ',')) cut--;
+            *cut = 0;
+            return;
+        }
+    }
+}
+
 /* one line, without sound labels ("(music)", "[BLANK_AUDIO]", "*static*", notes) */
 static void clean(char *t)
 {
@@ -399,7 +437,6 @@ static void api_transcribe(conn_t *c, int who, const char *req, const unsigned c
     /* the encoder sized to the recording instead of whisper's fixed 30 s window (50 steps a
        second, plus a second of slack): on a CPU the encoder is most of the time, and a radio
        call is seldom more than a few seconds. Station does the same on the Pi. */
-    if (secs < 29) p.audio_ctx = (int)((secs + 1) * 50);
     /* give up after 3x the recording's length, at least a minute */
     abort_t ab = { t0, secs * 3 > 60 ? secs * 3 : 60 };
     p.abort_callback = too_long;
@@ -420,6 +457,7 @@ static void api_transcribe(conn_t *c, int who, const char *req, const unsigned c
     free(pcm);
     double took = now_s() - t0;
     clean(text.s);
+    trim_tail(text.s);
     if (filler(text.s)) text.s[0] = 0;
 
     pthread_mutex_lock(&g_lock);
