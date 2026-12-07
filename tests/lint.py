@@ -2,7 +2,8 @@
 """Repository rules, checked instead of written down.
 
     tests/lint.py            (or: make lint)
-    LINT_BASE=origin/main tests/lint.py   checks commit messages after that commit too
+    LINT_BASE=<commit> tests/lint.py   checks the commit messages after that commit
+                                        (default: after origin/main, or else the last commit)
 
 Each check prints one line per problem and the script exits 1 if there were any.
 """
@@ -28,7 +29,11 @@ def problem(where, what):
 
 # 1. Commits are Erik's alone: no AI co-author lines, footers or session links.
 ATTRIBUTION = re.compile(r"co-authored-by:.*(claude|anthropic|copilot|cursor)|generated (with|by) \[?(claude|copilot|cursor)|claude\.ai/code", re.I)
-base = os.environ.get("LINT_BASE")
+def has(ref):
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", ref], cwd=ROOT, capture_output=True).returncode == 0
+
+
+base = os.environ.get("LINT_BASE") or next((r for r in ("origin/main", "HEAD~1") if has(r)), None)
 if base:
     log = subprocess.run(["git", "log", "--format=%H%x00%B%x01", f"{base}..HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     for entry in filter(None, (e.strip() for e in log.split("\x01"))):
