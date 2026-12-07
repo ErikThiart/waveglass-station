@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Repository rules and docs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Rules (commits, runners, public text, writing) and docs that match the code
+        run: tests/lint.py
+        env:
+          LINT_BASE: ${{ github.event.pull_request.base.sha }}
+
   station:
     name: Waveglass Station (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
