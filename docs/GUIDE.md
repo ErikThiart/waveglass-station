@@ -84,10 +84,11 @@ Settings → Alerts. Either or both of:
 
 [Waveglass Atlas](https://erikthiart.com/waveglass/atlas/) is a public map of how busy the radio bands are, and an open dataset. Sharing is on by default. The first-run setup says so next to its off switch, and Settings → Waveglass Atlas turns it off at any time.
 
-Once a week the station sends a `waveglass.spectrum-summary/1` file containing:
+Once a day the station sends a `waveglass.spectrum-summary/1` file containing:
 
 - busy seconds per band and per channel for each hour of the week, with each channel's mode and call count;
 - transmitter counts;
+- for aircraft on 1090 MHz: how many were heard per listening spell, by hour of the week, and the farthest position decoded in each 10° direction (how far your antenna reaches, not where any aircraft was);
 - its grid square to 6 characters (about 5 km), or 8 characters (under 1 km) if you turn on *Share it to about 1 km*;
 - your antenna description and a random station id.
 

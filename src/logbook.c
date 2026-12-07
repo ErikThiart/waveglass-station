@@ -451,6 +451,8 @@ void logbook_clear(void)
 {
     for (int i = 0; i < S.nch; i++) free(S.ch[i].tx);
     S.nch = 0; S.nbands = 0; S.nst = 0; S.ntx = 0; S.nplanes = 0; ncur = 0;
+    memset(S.air_sessions, 0, sizeof S.air_sessions); memset(S.air_seen, 0, sizeof S.air_seen);
+    memset(S.air_range, 0, sizeof S.air_range); S.air_positions = 0;
     S.sweeps_total = 0; S.scanned_total = 0;
     S.dirty = 1;
     logbook_save(1);
@@ -581,6 +583,13 @@ void settings_save(void)
     sb_free(&b);
 }
 
+static void put_counts(sbuf *b, const double *v, int n)
+{
+    sb_puts(b, "[");
+    for (int i = 0; i < n; i++) sb_printf(b, i ? ",%.0f" : "%.0f", v[i]);
+    sb_puts(b, "]");
+}
+
 static void save_extra(void)
 {
     sbuf b; sb_init(&b);
@@ -596,7 +605,10 @@ static void save_extra(void)
                   p->sightings, p->messages, p->max_alt, p->had_pos ? "true" : "false");
     }
     sb_trim_comma(&b);
-    sb_puts(&b, "]}\n");
+    sb_puts(&b, "],\"airSessions\":"); put_counts(&b, S.air_sessions, WEEK_HOURS);
+    sb_puts(&b, ",\"airSeen\":"); put_counts(&b, S.air_seen, WEEK_HOURS);
+    sb_puts(&b, ",\"airRangeKm\":"); put_counts(&b, S.air_range, 36);
+    sb_printf(&b, ",\"airPositions\":%.0f}\n", S.air_positions);
     char p[1100]; path_in(p, sizeof p, "station.json");
     write_file_atomic(p, b.s, b.len);
     sb_free(&b);
@@ -649,7 +661,7 @@ static void load_settings(void)
     snprintf(s->share_url, sizeof s->share_url, "https://erikthiart.com/waveglass/atlas/contribute.php");
     s->share = 1;                   /* on by default, shown in the first-run setup with an off switch;
                                        nothing goes out until a grid square is set */
-    s->share_snap = now_s() - 6 * 86400;  /* the first summary after a day of listening, then weekly */
+    s->share_snap = now_s();  /* the first summary after a day of listening, then daily */
 
     char p[1100]; path_in(p, sizeof p, "settings.json");
     char *txt = read_file(p, NULL);
@@ -812,6 +824,10 @@ void logbook_load(void)
             p2->max_alt = (int)json_num(e, "maxAltitude", 0);
             p2->had_pos = (int)json_num(e, "position", 0);
         }
+        json_nums(j, "airSessions", S.air_sessions, WEEK_HOURS);
+        json_nums(j, "airSeen", S.air_seen, WEEK_HOURS);
+        json_nums(j, "airRangeKm", S.air_range, 36);
+        S.air_positions = json_num(j, "airPositions", 0);
         json_free(j);
     }
     S.dirty = 0;
@@ -938,7 +954,20 @@ void export_summary(sbuf *b)
         for (int k = i; k > 0 && S.st[order[k]].freq < S.st[order[k - 1]].freq; k--) { int t = order[k]; order[k] = order[k - 1]; order[k - 1] = t; }
     for (int i = 0; i < no; i++)
         sb_printf(b, "%s{\"frequencyHz\":%.0f,\"snrDB\":%ld}", i ? "," : "", round(S.st[order[i]].freq), lround(S.st[order[i]].snr));
-    sb_puts(b, "]\n}\n");
+    sb_puts(b, "]");
+    /* aircraft on 1090 MHz: how many were heard per listening spell, by hour, and how far away
+       positions were decoded in each direction (a measure of the antenna, not of where it is) */
+    double spells = 0;
+    for (int h = 0; h < WEEK_HOURS; h++) spells += S.air_sessions[h];
+    if (spells > 0) {
+        int t[WEEK_HOURS];
+        sb_puts(b, ",\n  \"aircraft\" : {\"sessions\":"); utc_hours(S.air_sessions, shift, t); put_ints(b, t);
+        sb_puts(b, ",\"seen\":"); utc_hours(S.air_seen, shift, t); put_ints(b, t);
+        sb_puts(b, ",\"rangeKm\":[");
+        for (int i = 0; i < 36; i++) sb_printf(b, i ? ",%ld" : "%ld", lround(S.air_range[i]));
+        sb_printf(b, "],\"positions\":%.0f}", S.air_positions);
+    }
+    sb_puts(b, "\n}\n");
     free(cl);
 }
 

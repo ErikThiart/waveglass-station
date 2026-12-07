@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "station.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -563,6 +564,34 @@ static double dist_km(double a1, double o1, double a2, double o2)
     return 6371 * 2 * atan2(sqrt(h), sqrt(1 - h));
 }
 
+/* the middle of the station's own grid square (as set, up to 8 characters: within about 500 m) */
+static int grid_centre(const char *g, double *lat, double *lon)
+{
+    size_t n = strlen(g);
+    if (n < 4) return 0;
+    double lo = (toupper((unsigned char)g[0]) - 'A') * 20.0 + (g[2] - '0') * 2.0 - 180, la = (toupper((unsigned char)g[1]) - 'A') * 10.0 + (g[3] - '0') - 90;
+    double w = 2, h = 1;
+    if (n >= 6) { w = 5 / 60.0; h = 2.5 / 60.0; lo += (tolower((unsigned char)g[4]) - 'a') * w; la += (tolower((unsigned char)g[5]) - 'a') * h; }
+    if (n >= 8) { w = 0.5 / 60.0; h = 0.25 / 60.0; lo += (g[6] - '0') * w; la += (g[7] - '0') * h; }
+    *lat = la + h / 2; *lon = lo + w / 2;
+    return 1;
+}
+
+/* how far the station hears aircraft in each direction: a second position that agrees with the
+   first counts (one bad decode can't stretch it), out to 600 km at most */
+static void note_range(double la, double lo)
+{
+    double sl, so;
+    if (!grid_centre(S.set.grid, &sl, &so)) return;
+    double d = dist_km(sl, so, la, lo);
+    if (d > 600) return;
+    double r = M_PI / 180;
+    double br = atan2(sin((lo - so) * r) * cos(la * r), cos(sl * r) * sin(la * r) - sin(sl * r) * cos(la * r) * cos((lo - so) * r)) / r;
+    int sec = (int)((br < 0 ? br + 360 : br) / 10) % 36;
+    if (d > S.air_range[sec]) { S.air_range[sec] = d; S.dirty = 1; }
+    S.air_positions++;
+}
+
 static void on_modes(const uint8_t msg[14], float level, void *ctx)
 {
     (void)ctx;
@@ -611,6 +640,7 @@ static void on_modes(const uint8_t msg[14], float level, void *ctx)
             ok = cpr_global(a->even_lat, a->even_lon, a->odd_lat, a->odd_lon, odd, &la, &lo);
         if (ok && a->has_pos && dist_km(a->lat, a->lon, la, lo) > 2 + (now - a->lastpos) * 0.35) ok = 0;
         if (ok) {
+            if (a->has_pos) note_range(la, lo);
             a->lat = la; a->lon = lo; a->has_pos = 1; a->lastpos = now;
             if (!a->ntrail || dist_km(a->trail[a->ntrail - 1][0], a->trail[a->ntrail - 1][1], la, lo) > 0.2) {
                 if (a->ntrail == 60) { memmove(a->trail[0], a->trail[1], sizeof a->trail[0] * 59); a->ntrail--; }
@@ -690,6 +720,13 @@ static void aircraft_session(int minutes)
     msid_modes_free(m);
     pthread_mutex_lock(&S.lock);
     S.air_session_end = now_s();
+    /* a spell of 30 s or more counts towards "aircraft per listening spell" for its hour */
+    if (S.air_session_end - S.air_session_start >= 30) {
+        int seen = 0;
+        for (int i = 0; i < S.nair; i++) if (S.air[i].last >= S.air_session_start) seen++;
+        int h = week_hour(S.air_session_start);
+        S.air_sessions[h] += 1; S.air_seen[h] += seen; S.dirty = 1;
+    }
     pthread_mutex_unlock(&S.lock);
     if (!device_ok()) return;
     rxb->gain(S.set.gain);

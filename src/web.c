@@ -391,7 +391,7 @@ static void api_settings(sbuf *b)
     sb_printf(b, ",\"share\":%s,\"shareUrl\":", s->share ? "true" : "false"); sb_jstr(b, s->share_url);
     sb_puts(b, ",\"shareLast\":"); sb_jnum(b, s->share_last);
     int queued = atlas_queued();
-    sb_puts(b, ",\"shareNext\":"); sb_jnum(b, queued ? s->share_next : s->share_snap + 7 * 86400);
+    sb_puts(b, ",\"shareNext\":"); sb_jnum(b, queued ? s->share_next : s->share_snap + 86400);
     sb_printf(b, ",\"shareQueued\":%d,\"clockSynced\":%s", queued, clock_synced() ? "true" : "false");
     sb_puts(b, ",\"shareStatus\":"); sb_jstr(b, s->share_status);
     sb_printf(b, ",\"setupDone\":%s}", s->setup_done ? "true" : "false");

@@ -207,7 +207,7 @@ typedef struct {
     double share_last;
     double share_next;          /* after a failed upload: not before this */
     int    share_fails;
-    double share_snap;          /* when the last weekly summary was put in the outbox */
+    double share_snap;          /* when the last daily summary was put in the outbox */
     double clock_unsynced;      /* seconds listened while the system clock was not synchronised */
     char   share_status[160];
     int    setup_done;
@@ -226,6 +226,10 @@ typedef struct {
     fmstation_t  st[128]; int nst;
     xmtr_t      *tx; int ntx, captx;
     plane_log_t *planes; int nplanes, capplanes;
+    double       air_sessions[WEEK_HOURS];  /* 1090 MHz listening spells, per hour of the week */
+    double       air_seen[WEEK_HOURS];      /* aircraft heard in them, added up */
+    double       air_range[36];             /* farthest position decoded, km, per 10 degree bearing from the grid square */
+    double       air_positions;             /* positions decoded, all told */
     double       last_scan;
     double       started;
     uint64_t     sweeps_total;
