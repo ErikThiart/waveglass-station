@@ -156,6 +156,8 @@ build/waveglass-station -r sim -l 127.0.0.1 -p 9000 -d /tmp/test-history
 | `-l <address>` | Address to listen on (default: all). |
 | `-d <dir>` | Data folder. |
 | `-w <dir>` | Serve the dashboard from this folder instead of the copy built into the program. |
+| `-T <wav>` | Transcribe one recording the way the station does, print the result as JSON, and exit. |
+| `-V` | Print the version and exit. |
 
 Logs go to standard error.
 

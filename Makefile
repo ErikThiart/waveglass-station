@@ -3,6 +3,7 @@
 #   git clone https://github.com/ErikThiart/waveglass-core ../waveglass-core
 #   make                 builds build/waveglass-station (and the driver's static library)
 #   make test            runs the simulator smoke test
+#   make lint            checks the repository rules and that the docs match the code
 #   make CORE=/path/to/waveglass-core    if the driver is somewhere else
 
 CORE    ?= ../waveglass-core
@@ -29,8 +30,11 @@ $(BIN): $(wildcard src/*.c) $(wildcard src/*.h) $(wildcard web/*) $(CORE_LIB)
 test: $(BIN)
 	tests/smoke.sh $(BIN)
 
+lint:
+	tests/lint.py
+
 clean:
 	rm -rf $(BUILD)
 
 FORCE:
-.PHONY: all test clean FORCE
+.PHONY: all test lint clean FORCE
