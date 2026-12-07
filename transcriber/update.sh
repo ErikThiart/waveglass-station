@@ -144,7 +144,8 @@ host
     docker rename "$ID" "$ID-previous"
     docker stop "$ID-previous" >/dev/null
     set --
-    while IFS= read -r line; do set -- "$@" "$line"; done < "$ARGS"
+    # the inspect template ends with a blank line; an empty argument would be taken as the image
+    while IFS= read -r line; do if [ -n "$line" ]; then set -- "$@" "$line"; fi; done < "$ARGS"
     if ! docker run -d --name "$ID" --restart "$POLICY" "$@" "$ID:$TAG" >/dev/null || ! healthy; then
         docker logs --tail 20 "$ID" 2>&1 || true
         docker rm -f "$ID" >/dev/null 2>&1 || true
