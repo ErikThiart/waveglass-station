@@ -18,7 +18,7 @@
 
 #include "json.h"
 
-#define STATION_VERSION "0.2.0"
+#define STATION_VERSION "0.3.0"
 
 /* The product's name in one place (Waveglass). APP_ID names
    the program, its data folder and its service; the Makefile and install.sh pass
