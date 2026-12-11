@@ -391,7 +391,7 @@ static void api_settings(sbuf *b)
     sb_printf(b, ",\"aircraftMinutes\":%d,\"shipsMinutes\":%d,\"fmNames\":%s,\"ppm\":", s->aircraft_minutes, s->ships_minutes, s->fm_names ? "true" : "false");
     sb_jnum(b, s->ppm);
     sb_puts(b, ",\"grid\":"); sb_jstr(b, s->grid);
-    sb_printf(b, ",\"gridPrecise\":%s", s->grid_precise ? "true" : "false");
+    sb_printf(b, ",\"gridPrecise\":%s,\"bandPlan\":%d,\"bandPlanInUse\":%d", s->grid_precise ? "true" : "false", s->band_plan, band_plan_in_use());
     sb_puts(b, ",\"antenna\":"); sb_jstr(b, s->antenna);
     sb_puts(b, ",\"place\":"); sb_jstr(b, s->place);
     sb_puts(b, ",\"contributor\":"); sb_jstr(b, s->contributor);
@@ -544,6 +544,7 @@ static const char *post_settings(const char *body)
     s.alert_aircraft = json_num(j, "alertAircraft", s.alert_aircraft) != 0;
     s.share = json_num(j, "share", s.share) != 0;
     s.grid_precise = json_num(j, "gridPrecise", s.grid_precise) != 0;
+    s.band_plan = (int)fmax(0, fmin(3, json_num(j, "bandPlan", s.band_plan)));
     s.setup_done = json_num(j, "setupDone", s.setup_done) != 0;
     if (!err) {
         int replan = s.nscan != S.set.nscan || memcmp(s.scan, S.set.scan, sizeof s.scan) || s.gain != S.set.gain || s.ppm != S.set.ppm
@@ -552,6 +553,7 @@ static const char *post_settings(const char *body)
         if (json_get(j, "aircraftMinutes") && s.aircraft_minutes != S.set.aircraft_minutes) S.air_next = now_s() + 30;
         if (json_get(j, "shipsMinutes") && s.ships_minutes != S.set.ships_minutes) S.ship_next = now_s() + 45;
         S.set = s;
+        if (bands_apply(s.band_plan, s.grid)) replan = 1;
         settings_save();
         if (replan) radio_replan();
     }
