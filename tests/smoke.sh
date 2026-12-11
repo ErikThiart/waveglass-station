@@ -45,6 +45,12 @@ api /export/ships.csv | grep -q '^601999001,WAVEGLASS TEST,' && echo "ok: ship l
 api /export/dataset.csv | head -1 | grep -q '^contributor,grid,band,frequency_hz,mode,utc_hour_of_week,observed_s,on_air_s$' && echo "ok: dataset CSV"
 curl -sf -X POST -d '{"freq":446006250,"starred":true}' "http://127.0.0.1:$PORT/api/channel" >/dev/null
 check "star" "any(c['freq'] == 446006250 and c['starred'] for c in d['channels'])" /api/history && echo "ok: starring a channel"
+ham() { echo "next(b for b in d['bands'] if b['id'] == '$1')['hi'] == $2"; }
+check "region 1" "d['bandPlanInUse'] == 1 and $(ham ham2m 146000000) and $(ham ham70 440000000)" /api/settings && echo "ok: 2 m and 70 cm limits for South Africa" || { echo "FAIL: region 1 band limits"; exit 1; }
+curl -sf -X POST -d '{"grid":"QF44"}' "http://127.0.0.1:$PORT/api/settings" >/dev/null   # Canberra
+check "region 3" "d['bandPlanInUse'] == 3 and $(ham ham2m 148000000) and $(ham ham70 450000000) and $(ham uhfbiz 470000000)" /api/settings && echo "ok: 2 m and 70 cm limits for Australia" || { echo "FAIL: region 3 band limits"; exit 1; }
+curl -sf -X POST -d '{"bandPlan":1}' "http://127.0.0.1:$PORT/api/settings" >/dev/null
+check "override" "d['bandPlanInUse'] == 1 and $(ham ham2m 146000000)" /api/settings && echo "ok: band limits set by hand" || { echo "FAIL: band plan override"; exit 1; }
 kill $PID; wait $PID 2>/dev/null || true
 grep -q "history saved" "$DIR/log" && echo "ok: history saved on stop"
 test -s "$DIR/activity.json" && echo "ok: activity.json written"

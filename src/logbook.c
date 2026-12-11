@@ -584,7 +584,7 @@ void settings_save(void)
     sb_printf(&b, ",\n  \"aircraftMinutes\": %d,\n  \"shipsMinutes\": %d,\n  \"fmNames\": %s,\n  \"ppm\": ", s->aircraft_minutes, s->ships_minutes, s->fm_names ? "true" : "false");
     sb_jnum(&b, s->ppm);
     sb_puts(&b, ",\n  \"grid\": "); sb_jstr(&b, s->grid);
-    sb_printf(&b, ",\n  \"gridPrecise\": %s", s->grid_precise ? "true" : "false");
+    sb_printf(&b, ",\n  \"gridPrecise\": %s,\n  \"bandPlan\": %d", s->grid_precise ? "true" : "false", s->band_plan);
     sb_puts(&b, ",\n  \"antenna\": "); sb_jstr(&b, s->antenna);
     sb_puts(&b, ",\n  \"place\": "); sb_jstr(&b, s->place);
     sb_puts(&b, ",\n  \"contributor\": "); sb_jstr(&b, s->contributor);
@@ -728,6 +728,7 @@ static void load_settings(void)
         const char *v;
         if ((v = json_str(j, "grid"))) snprintf(s->grid, sizeof s->grid, "%s", v);
         s->grid_precise = (int)json_num(j, "gridPrecise", 0);
+        s->band_plan = (int)json_num(j, "bandPlan", 0);
         if ((v = json_str(j, "antenna"))) snprintf(s->antenna, sizeof s->antenna, "%s", v);
         if ((v = json_str(j, "place"))) snprintf(s->place, sizeof s->place, "%s", v);
         if ((v = json_str(j, "contributor"))) snprintf(s->contributor, sizeof s->contributor, "%s", v);
@@ -762,6 +763,7 @@ static void load_settings(void)
     }
     json_free(j);
     free(txt);
+    bands_apply(s->band_plan, s->grid);
     if (!s->contributor[0]) {
         uuid_new(s->contributor);
         for (char *c = s->contributor; *c; c++) if (*c >= 'A' && *c <= 'F') *c = (char)(*c - 'A' + 'a');

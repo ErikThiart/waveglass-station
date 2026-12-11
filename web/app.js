@@ -668,6 +668,9 @@ function renderSettings() {
       <div class="band-row">${icon(b.id)}<div class="lbl"><b>${esc(b.name)}</b><small>${esc(b.subtitle)} · ${mhz(b.lo, b.hi - b.lo < 2e6 ? 1 : 0).replace(' MHz', '')}–${mhz(b.hi, b.hi - b.lo < 2e6 ? 1 : 0)}</small></div></div>
       <div class="ctl"><input type="checkbox" class="switch" data-band="${b.id}" ${b.enabled ? 'checked' : ''}></div>
     </label>`).join('');
+  $('#s-plan').value = String(settings.bandPlan || 0);
+  $('#plan-now').textContent = ['', '2 m is 144–146 MHz and 70 cm is 430–440 MHz, as in ITU Region 1.',
+    '2 m is 144–148 MHz and 70 cm is 430–450 MHz, as in ITU Region 2.', '2 m is 144–148 MHz and 70 cm is 430–450 MHz, as in ITU Region 3.'][settings.bandPlanInUse];
   $('#s-air').value = String(settings.aircraftMinutes);
   $('#s-ships').value = String(settings.shipsMinutes ?? 1);
   if (!$('#s-air').value) $('#s-air').value = '1';
@@ -730,6 +733,7 @@ $('#band-toggles').addEventListener('change', e => {
   if (!scan.length) { cb.checked = true; toast('Keep at least one band'); return; }
   saveSettings({ scan });
 });
+$('#s-plan').addEventListener('change', e => saveSettings({ bandPlan: +e.target.value }));
 $('#s-air').addEventListener('change', e => saveSettings({ aircraftMinutes: +e.target.value }));
 $('#s-ships').addEventListener('change', e => saveSettings({ shipsMinutes: +e.target.value }));
 $('#s-fm').addEventListener('change', e => saveSettings({ fmNames: e.target.checked }));

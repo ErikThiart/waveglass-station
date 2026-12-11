@@ -18,7 +18,7 @@
 
 #include "json.h"
 
-#define STATION_VERSION "0.4.1"
+#define STATION_VERSION "0.4.2"
 
 /* The product's name in one place (Waveglass). APP_ID names
    the program, its data folder and its service; the Makefile and install.sh pass
@@ -43,11 +43,14 @@ typedef struct {
     double      ranges[6][2];
 } band_t;
 
-extern const band_t BANDS[];
+extern band_t       BANDS[];
 extern const int    NBANDS;
 const band_t *band_by_id(const char *id);
 const band_t *band_for(double f);
 double        band_snap(const band_t *b, double f);
+int           band_plan_for_grid(const char *grid);   /* ITU region 1, 2 or 3 */
+int           band_plan_in_use(void);
+int           bands_apply(int plan, const char *grid); /* plan 0 = from the grid; 1 if the ranges changed */
 const char   *mode_name(int m);          /* "NFM" */
 const char   *mode_friendly(int m);      /* "Voice FM" */
 int           mode_from_name(const char *s);
@@ -200,6 +203,7 @@ typedef struct {
     double ppm;
     char   grid[12];            /* Maidenhead, 4 to 8 characters, as set (stays on the station) */
     int    grid_precise;        /* share 8 characters (under 1 km) instead of 6 (about 5 km) */
+    int    band_plan;           /* amateur band limits: 0 = from the grid square, 1 to 3 = ITU region */
     char   antenna[64];
     char   contributor[40];     /* random UUID */
     char   place[64];           /* the receiver's nickname */

@@ -4,6 +4,7 @@ How the station behaves once it is running. The [README](../README.md) covers in
 
 - [Installing from source](#installing-from-source)
 - [Keeping it running](#keeping-it-running)
+- [Amateur bands by country](#amateur-bands-by-country)
 - [Recordings and transcripts](#recordings-and-transcripts)
 - [Alerts](#alerts)
 - [Waveglass Atlas](#waveglass-atlas)
@@ -58,6 +59,10 @@ Between 02:30 and 04:30 every night, `waveglass-station-update` asks GitHub for 
 - `systemctl --user disable --now waveglass-station-update.timer` turns it off.
 
 A checkout that is ahead of the newest release (on `main`, say) is left alone until a newer release comes out.
+
+## Amateur bands by country
+
+The 2 m and 70 cm amateur bands are not the same size everywhere. In Europe, Africa and the Middle East (ITU Region 1) they are 144 to 146 MHz and 430 to 440 MHz. In the Americas and in Asia and the Pacific (Regions 2 and 3) they are 144 to 148 MHz and 430 to 450 MHz, and the two-way radio bands make room for them. The station picks the region from its grid square. If that is wrong for your country, Settings → Listening → Amateur band limits sets it by hand. Until a grid square is set it uses Region 1.
 
 ## Recordings and transcripts
 
