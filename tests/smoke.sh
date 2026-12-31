@@ -54,4 +54,18 @@ check "override" "d['bandPlanInUse'] == 1 and $(ham ham2m 146000000)" /api/setti
 kill $PID; wait $PID 2>/dev/null || true
 grep -q "history saved" "$DIR/log" && echo "ok: history saved on stop"
 test -s "$DIR/activity.json" && echo "ok: activity.json written"
+# a busy month: 80,000 transmission times (about 5 MB) must load in a small part of a Raspberry Pi's memory
+mkdir "$DIR/big"
+python3 - "$DIR/big/activity.json" <<'PY'
+import json, sys, time
+t = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+tx = [{"start": t(9000 - 60 * i), "end": t(8995 - 60 * i)} for i in range(100)]
+json.dump({"version": 1, "channels": [{"presetID": "air", "mode": "AM", "frequency": 118000000 + 8330 * i,
+           "firstHeard": t(9000), "lastHeard": t(60), "transmissions": tx} for i in range(400)]}, open(sys.argv[1], "w"))
+PY
+"$BIN" -r sim -p "$PORT" -l 127.0.0.1 -d "$DIR/big" >"$DIR/log" 2>&1 &
+PID=$!
+wait_for 20 "a long history loads" "d['totals']['channels'] >= 400" /api/history
+peak=$(awk '/VmHWM/ {print int($2 / 1024)}' "/proc/$PID/status")
+[ "$peak" -lt 250 ] && echo "ok: long history needs $peak MB" || { echo "FAIL: long history needs $peak MB"; exit 1; }
 echo "All station checks passed."
