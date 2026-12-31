@@ -731,7 +731,7 @@ static void *conn_main(void *arg)
 
     char method[8] = "", path[512] = "";
     sscanf(req.s, "%7s %511s", method, path);
-    char *q = strchr(path, '?'), query[256] = "", rawq[512] = "";
+    char *q = strchr(path, '?'), query[256] = "", band[32] = "", rawq[512] = "";
     if (q) {
         snprintf(rawq, sizeof rawq, "%s", q + 1);
         *q = 0;
@@ -741,6 +741,8 @@ static void *conn_main(void *arg)
             char *amp = strchr(query, '&'); if (amp) *amp = 0;
             url_decode(query);
         }
+        const char *bp = strstr(q + 1, "band=");
+        if (bp && (bp == q + 1 || bp[-1] == '&')) snprintf(band, sizeof band, "%.*s", (int)strcspn(bp + 5, "&"), bp + 5);
     }
     const char *body = req.s + head_end;
     if (remote_handle(fd, method, path, rawq, req.s, body)) goto out;
@@ -751,7 +753,7 @@ static void *conn_main(void *arg)
         else if (!strcmp(path, "/api/history")) { api_history(&b); respond_json(fd, &b); }
         else if (!strcmp(path, "/api/settings")) { api_settings(&b); respond_json(fd, &b); }
         else if (!strcmp(path, "/api/clips")) {
-            pthread_mutex_lock(&S.lock); clips_json(&b, query, 300); pthread_mutex_unlock(&S.lock);
+            pthread_mutex_lock(&S.lock); clips_json(&b, query, band, 300); pthread_mutex_unlock(&S.lock);
             respond_json(fd, &b);
         }
         else if (!strncmp(path, "/clips/", 7)) serve_clip(fd, path + 7, req.s);

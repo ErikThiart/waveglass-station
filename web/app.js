@@ -234,25 +234,38 @@ document.addEventListener('click', async e => {
 });
 
 // ---- recordings ----
-let clips = null, clipsQ = '', clipsTimer = null;
-async function loadClips() {
-  try { clips = await get('/api/clips' + (clipsQ ? '?q=' + encodeURIComponent(clipsQ) : '')); } catch { return; }
-  if (tab === 'recordings') renderClips();
+let clips = null, clipsQ = '', clipsBand = '*', clipsTimer = null, clipsAsk = 0;
+async function loadClips(changed) {   // changed: the search or the filter is new, so redraw even while a clip plays
+  const ask = ++clipsAsk, args = [];
+  if (clipsQ) args.push('q=' + encodeURIComponent(clipsQ));
+  if (clipsBand !== '*') args.push('band=' + encodeURIComponent(clipsBand));
+  let got;
+  try { got = await get('/api/clips' + (args.length ? '?' + args.join('&') : '')); } catch { return; }
+  if (ask !== clipsAsk) { if (changed) loadClips(true); return; }   // a newer request is on its way
+  clips = got;
+  if (tab === 'recordings') renderClips(changed === true);
 }
-function renderClips() {
+function renderClips(redraw) {
   if (!clips) { loadClips(); return; }
   const note = $('#rec-note');
   const t = clips.transcriber || '';
-  $('#rec-hint').textContent = clipsQ ? `${clips.clips.length} found` : `${n0(clips.count)} kept`;
+  const narrowed = clipsQ || clipsBand !== '*';
+  $('#rec-hint').textContent = (narrowed ? `${n0(clips.matched)} found` : `${n0(clips.count)} kept`)
+    + (clips.matched > clips.clips.length ? `, newest ${n0(clips.clips.length)} shown` : '');
+  const kinds = Object.fromEntries(clips.bands.map(b => [b.id, b.count]));
+  if (clipsBand !== '*') kinds[clipsBand] ??= 0;   // the one you picked stays, even when the search leaves none of it
+  const filter = $('#rec-filter');
+  filter.hidden = clipsBand === '*' && clips.bands.length < 2;
+  chips(filter, clipsBand, Object.keys(kinds), b => { clipsBand = b; loadClips(true); }, kinds);
   if (clips.record === 0) { note.hidden = false; note.innerHTML = 'Recording is off. Turn it on in <a href="#settings" data-goto="settings">Settings</a>.'; }
   else if (/isn't installed/.test(t)) { note.hidden = false; note.innerHTML = 'Recordings are kept, but there are no transcripts yet: whisper.cpp isn\'t installed. Run <code>station/install.sh --with-transcripts</code> once to add it.'; }
   else note.hidden = true;
   const el = $('#clips');
   // keep a playing clip playing
   const playing = $$('#clips audio').find(a => !a.paused);
-  if (playing) return;
+  if (playing && !redraw) return;
   if (!clips.clips.length) {
-    el.innerHTML = clipsQ ? `<div class="empty"><b>Nothing matches “${esc(clipsQ)}”</b>Try a word, a frequency like 446.006, or a band name.</div>`
+    el.innerHTML = !clipsQ && clipsBand !== '*' ? '<div class="empty"><b>No recordings of this type</b>Pick another type, or All bands.</div>' : clipsQ ? `<div class="empty"><b>Nothing matches “${esc(clipsQ)}”</b>Try a word, a frequency like 446.006, or a band name.</div>`
       : `<div class="empty"><b>No recordings yet</b>${clips.record === 1 ? 'Star a busy channel on the Busy times page, and the next time someone talks on it, it is recorded here.' : 'The next time someone talks, it is recorded here.'}</div>`;
     return;
   }
@@ -275,7 +288,7 @@ function hl(t) {
   const q = esc(clipsQ).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return e.replace(new RegExp(q, 'gi'), m => `<mark>${m}</mark>`);
 }
-$('#rec-q').addEventListener('input', e => { clipsQ = e.target.value.trim(); clearTimeout(clipsTimer); clipsTimer = setTimeout(loadClips, 250); });
+$('#rec-q').addEventListener('input', e => { clipsQ = e.target.value.trim(); clearTimeout(clipsTimer); clipsTimer = setTimeout(() => loadClips(true), 250); });
 $('#clips').addEventListener('click', async e => {
   const b = e.target.closest('[data-del]');
   if (!b || !confirm('Delete this recording?')) return;
@@ -340,11 +353,11 @@ function drawPano(cv, p) {
 }
 
 // ---- activity ----
-function chips(el, current, bands, onPick) {
+function chips(el, current, bands, onPick, counts) {
   const present = ['*', ...bands];
   el.innerHTML = present.map(b => {
     const name = b === '*' ? 'All bands' : (settings?.bands.find(x => x.id === b)?.name || b);
-    return `<button class="chip ${b === current ? 'on' : ''}" data-b="${b}">${b !== '*' ? `<span style="color:${color(b)}">●</span> ` : ''}${esc(name)}</button>`;
+    return `<button class="chip ${b === current ? 'on' : ''}" data-b="${b}">${b !== '*' ? `<span style="color:${color(b)}">●</span> ` : ''}${esc(name)}${counts && b !== '*' ? ` ${n0(counts[b])}` : ''}</button>`;
   }).join('');
   el.onclick = e => { const c = e.target.closest('.chip'); if (c) onPick(c.dataset.b); };
 }
