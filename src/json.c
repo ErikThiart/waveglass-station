@@ -166,7 +166,10 @@ static char *parse_string(parser *ps)
     }
     if (*ps->p != '"') { sb_free(&b); return NULL; }
     ps->p++;
-    return b.s;
+    /* give back the rest of the buffer: a month of history holds hundreds of thousands of
+       short strings, and 4 KB for each fills a Raspberry Pi's memory */
+    char *s = realloc(b.s, b.len + 1);
+    return s ? s : b.s;
 }
 
 static jval *parse_value(parser *ps);
