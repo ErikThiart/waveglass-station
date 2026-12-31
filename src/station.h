@@ -18,7 +18,7 @@
 
 #include "json.h"
 
-#define STATION_VERSION "0.4.3"
+#define STATION_VERSION "0.4.4"
 
 /* The product's name in one place (Waveglass). APP_ID names
    the program, its data folder and its service; the Makefile and install.sh pass
@@ -331,7 +331,7 @@ void   logbook_extend(double f, double start, double end);
 void   clips_init(void);
 int    clips_new_path(double t, double f, char *path, size_t n, char *name, size_t nn);
 void   clips_add(const char *name, double start, double dur, double freq, const char *band, int mode, float snr);
-void   clips_json(sbuf *b, const char *query, int limit);       /* caller holds the lock */
+void   clips_json(sbuf *b, const char *query, const char *band, int limit);       /* caller holds the lock */
 int    clips_delete(const char *name);
 const char *whisper_status(void);
 const char *transcriber_status(void);          /* your own transcription server, "" if none */

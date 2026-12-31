@@ -36,6 +36,9 @@ curl -sf -X POST -d '{"shipsMinutes":2}' "http://127.0.0.1:$PORT/api/settings" >
 wait_for 240 "ship decoded (AIS)"           "any(s['name'] == 'WAVEGLASS TEST' and 'lat' in s for s in d['ships']['list'])" /api/live
 f=$(api /api/clips | python3 -c "import json,sys; print(json.load(sys.stdin)['clips'][0]['file'])")
 api "/clips/$f" | head -c 4 | grep -q RIFF && echo "ok: recording downloads as WAV"
+kind=$(api /api/clips | python3 -c "import json,sys; print(json.load(sys.stdin)['clips'][0]['band'])")
+check "one type" "d['clips'] and d['matched'] == next(b['count'] for b in d['bands'] if b['id'] == '$kind') and all(c['band'] == '$kind' for c in d['clips'])" "/api/clips?band=$kind" &&
+    check "another type" "d['clips'] == [] and d['matched'] == 0 and d['bands']" "/api/clips?band=nosuch" && echo "ok: recordings filtered by type" || { echo "FAIL: recordings filtered by type"; exit 1; }
 check "no path tricks" "True" /api/live
 code=$(curl -s --path-as-is -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/clips/../settings.json")
 [ "$code" = 404 ] && echo "ok: clip server refuses paths outside the recordings"

@@ -125,7 +125,7 @@ int clips_new_path(double t, double f, char *path, size_t n, char *name, size_t 
     return 0;
 }
 
-void clips_add(const char *name, double start, double dur, double freq, const char *band, int mode, float snr)
+static void add_entry(const char *name, double start, double dur, double freq, const char *band, int mode, float snr)
 {
     if (S.nclips == S.capclips) {
         S.capclips = S.capclips ? S.capclips * 2 : 64;
@@ -138,6 +138,11 @@ void clips_add(const char *name, double start, double dur, double freq, const ch
     c->start = start; c->dur = dur; c->freq = freq; c->mode = mode; c->snr = snr;
     snprintf(c->band, sizeof c->band, "%s", band);
     c->state = 0;
+}
+
+void clips_add(const char *name, double start, double dur, double freq, const char *band, int mode, float snr)
+{
+    add_entry(name, start, dur, freq, band, mode, snr);
     prune();
     save_index();
 }
@@ -154,12 +159,15 @@ static int contains_ci(const char *hay, const char *needle)
     return strcasestr(hay, needle) != NULL;
 }
 
-void clips_json(sbuf *b, const char *q, int limit)
+/* The newest recordings that match the search and the band (NULL or "" for either: all), and
+   how many match per band, so the page can offer the bands as a filter. */
+void clips_json(sbuf *b, const char *q, const char *band, int limit)
 {
+    int per[24] = { 0 }, matched = 0;
     sb_printf(b, "{\"transcriber\":"); sb_jstr(b, S.set.ts_url[0] ? (ts_stat[0] ? ts_stat : "Your own transcriber") : wstatus);
     sb_printf(b, ",\"record\":%d,\"count\":%d,\"clips\":[", S.set.record, S.nclips);
     int n = 0;
-    for (int i = S.nclips - 1; i >= 0 && n < limit; i--) {
+    for (int i = S.nclips - 1; i >= 0; i--) {
         clip_t *c = &S.clips[i];
         if (q && *q) {
             char fs[32]; snprintf(fs, sizeof fs, "%.4f", c->freq / 1e6);
@@ -167,6 +175,10 @@ void clips_json(sbuf *b, const char *q, int limit)
             if (!(c->text && contains_ci(c->text, q)) && !strstr(fs, q) && !(bd && contains_ci(bd->name, q))) continue;
         }
         const band_t *bd = band_by_id(c->band);
+        if (bd && bd - BANDS < (long)(sizeof per / sizeof per[0])) per[bd - BANDS]++;
+        if (band && *band && strcmp(c->band, band)) continue;
+        matched++;
+        if (n >= limit) continue;
         sb_puts(b, "{\"file\":"); sb_jstr(b, c->file);
         sb_puts(b, ",\"start\":"); sb_jnum(b, c->start);
         sb_puts(b, ",\"duration\":"); sb_jnum(b, round(c->dur * 10) / 10);
@@ -178,6 +190,14 @@ void clips_json(sbuf *b, const char *q, int limit)
         sb_puts(b, ",\"by\":"); sb_jstr(b, c->by);
         sb_puts(b, "},");
         n++;
+    }
+    sb_trim_comma(b);
+    sb_printf(b, "],\"matched\":%d,\"bands\":[", matched);
+    for (int i = 0; i < NBANDS && i < (int)(sizeof per / sizeof per[0]); i++) {
+        if (!per[i]) continue;
+        sb_puts(b, "{\"id\":"); sb_jstr(b, BANDS[i].id);
+        sb_puts(b, ",\"name\":"); sb_jstr(b, BANDS[i].name);
+        sb_printf(b, ",\"count\":%d},", per[i]);
     }
     sb_trim_comma(b);
     sb_puts(b, "]}");
@@ -743,7 +763,7 @@ void clips_init(void)
     for (jval *e = j && j->type == J_ARR ? j->child : NULL; e; e = e->next) {
         const char *f = json_str(e, "file");
         if (!f) continue;
-        clips_add(f, json_num(e, "start", 0), json_num(e, "duration", 0), json_num(e, "frequency", 0),
+        add_entry(f, json_num(e, "start", 0), json_num(e, "duration", 0), json_num(e, "frequency", 0),
                   json_str(e, "band") ? json_str(e, "band") : "", mode_from_name(json_str(e, "mode")), (float)json_num(e, "snr", 0));
         clip_t *c = &S.clips[S.nclips - 1];
         c->state = (int)json_num(e, "state", 0);
@@ -752,6 +772,9 @@ void clips_init(void)
         if ((t = json_str(e, "by"))) snprintf(c->by, sizeof c->by, "%s", t);
     }
     json_free(j);
+    int had = S.nclips;
+    prune();                        /* the size limit may be lower than last time */
+    if (S.nclips != had) save_index();
     find_whisper();
     pthread_attr_t at;
     pthread_attr_init(&at);
